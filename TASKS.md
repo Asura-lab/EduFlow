@@ -17,8 +17,8 @@
 
 - [x] 1.1 Org модуль backend: unit_types/units CRUD + closure table + positions + reporting_lines + resolve-manager API
   - Батлах: POST /org/units үүсгээд GET /org/tree-д харагдана; move үед цикл 422; RLS tenant тусгаарлалт — БАТЛАГДСАН 2026-12-25: tree + cycle 422 + RLS тэнцсэн
-- [ ] 1.2 Админ хэрэглэгч удирдах API: урих (нэг удаагийн token), эрх оноох, идэвхгүй болгох, сүүлчийн админ хориг
-  - Батлах: POST /admin/users invite token буцаана; давтан урихад өмнөхийг цуцална
+- [x] 1.2 Админ хэрэглэгч удирдах API: урих (нэг удаагийн token), эрх оноох, идэвхгүй болгох, сүүлчийн админ хориг
+  - Батлах: POST /admin/users invite token буцаана; давтан урихад өмнөхийг цуцална — БАТЛАГДСАН: invite/accept/deactivate/session-kill/last-admin-guard тэнцсэн
 - [ ] 1.3 Org changes preview/apply: /org/changes/preview + /org/changes/apply (version, client_id, affected_members)
   - Батлах: preview бичилтгүй; apply 409 хуучирсан version
 - [ ] 1.4 Web: login page + invite accept page
