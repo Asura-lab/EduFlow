@@ -1,10 +1,17 @@
 -- 0008_rls.sql — Row-Level Security on all tenant-scoped tables (SR-01, schema §5)
 -- Fail-closed: unset app.current_tenant_id returns 0 rows, never all rows.
+-- tenants table: policy key is id (the tenant row itself), not tenant_id.
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenants FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenants_tenant_isolation ON tenants
+  USING (id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  WITH CHECK (id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
 DO $$
 DECLARE
   t TEXT;
   tables TEXT[] := ARRAY[
-    'tenants','tenant_settings','tenant_memberships','membership_invites','membership_roles',
+    'tenant_settings','tenant_memberships','membership_invites','membership_roles',
     'org_unit_types','org_units','org_unit_closure','positions','position_assignments',
     'reporting_lines','delegation_rules',
     'approval_policies','approval_policy_versions','approval_policy_rules',

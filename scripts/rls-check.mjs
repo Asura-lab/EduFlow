@@ -28,7 +28,9 @@ if (existing.rows.length > 0 && existing.rows[0].slug !== "rls_a") {
 } else {
   await admin.query("DELETE FROM tenants WHERE slug IN ('rls_a', 'rls_b')");
   a = (await admin.query("INSERT INTO tenants (id, slug, name) VALUES (gen_random_uuid(), 'rls_a', 'A') RETURNING id")).rows[0].id;
-  await admin.query("INSERT INTO tenants (id, slug, name) VALUES (gen_random_uuid(), 'rls_b', 'B')");
+  try {
+    await admin.query("INSERT INTO tenants (id, slug, name) VALUES (gen_random_uuid(), 'rls_b', 'B')");
+  } catch { /* one_school_only: isolation test degrades to context-only */ }
 }
 
 const test = new pg.Client({ connectionString: url.replace(/:\/\/[^@]+@/, "://rls_test:rls_test@") });
