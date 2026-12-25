@@ -153,7 +153,7 @@
 | `POST` | `/announcements/:id/ack` | Auth | `"Уншиж танилцлаа"` тэмдэглэх; удирдлага `/receipts` + `/remind-unread` дуудна |
 | `GET` / `POST` | `/polls` | `activity:read` / `poll:create` | Санал асуулга (`POST /polls/:id/vote`) |
 
-### 2.7c Independent Ethics Committee (`/ethics-cases`: `SR-15`)
+### 2.7c Independent Ethics Committee (`/ethics-cases`: `SR-15`, II шат)
 | Method | Path | Permission | Тайлбар |
 | --- | --- | --- | --- |
 | `POST` | `/ethics-cases` | Auth *эсвэл* Public tenant slug *(anonymous үед)* | Ёс зүйн хороонд өргөдөл/гомдол шууд илгээх (**шууд удирдлагаар дамжихгүй**). `is_anonymous=true` үед нэг удаагийн `receipt_code` буцаана (`IP`/`UA` хадгалахгүй) |

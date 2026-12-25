@@ -156,7 +156,6 @@ CREATE TABLE users (
   mfa_enabled       BOOLEAN NOT NULL DEFAULT false,
   mfa_secret_enc    BYTEA NULL,                           -- AES-256-GCM encrypted TOTP secret
   email_verified_at TIMESTAMPTZ NULL,
-  is_platform_admin BOOLEAN NOT NULL DEFAULT false,
   last_login_at     TIMESTAMPTZ NULL,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -208,10 +207,10 @@ CREATE TABLE membership_invites (
 CREATE TABLE roles (
   id          UUID PRIMARY KEY,
   tenant_id   UUID NULL REFERENCES tenants(id) ON DELETE CASCADE, -- NULL = global built-in role
-  code        VARCHAR(50) NOT NULL,                       -- 'TENANT_OWNER', 'EXECUTIVE', 'MANAGER', 'EMPLOYEE', 'OBSERVER'
+  code        VARCHAR(50) NOT NULL,                       -- 'TENANT_OWNER', 'TENANT_ADMIN', 'EXECUTIVE', 'MANAGER', 'EMPLOYEE', 'OBSERVER'
   name        VARCHAR(100) NOT NULL,
   is_system   BOOLEAN NOT NULL DEFAULT false,
-  UNIQUE (tenant_id, code)
+  UNIQUE NULLS NOT DISTINCT (tenant_id, code)             -- NULL tenant_id давхардлыг мөн хориглоно
 );
 
 CREATE TABLE permissions (
@@ -454,6 +453,8 @@ CREATE TABLE tasks (
   status                   task_status NOT NULL DEFAULT 'DRAFT', -- rollup status across assignees
   start_at                 TIMESTAMPTZ NULL,
   due_at                   TIMESTAMPTZ NOT NULL,
+  original_due_at          TIMESTAMPTZ NOT NULL,             -- PRD S07: анхны хугацаа, хэзээ ч өөрчлөгдөхгүй
+  original_estimated_hours NUMERIC(6,2) NULL,                -- анхны тооцоот цаг, түүхэн тайланд
   estimated_hours          NUMERIC(6,2) NULL CHECK (estimated_hours IS NULL OR estimated_hours > 0),
   is_milestone             BOOLEAN NOT NULL DEFAULT false, -- Gantt дээр ◆ хэлбэрээр харагдана
   is_private               BOOLEAN NOT NULL DEFAULT false,
@@ -540,6 +541,7 @@ CREATE TABLE task_assignees (
   started_at               TIMESTAMPTZ NULL,
   submitted_review_at      TIMESTAMPTZ NULL,
   completed_at             TIMESTAMPTZ NULL,
+  assigned_unit_id         UUID NULL,                      -- PRD S07: тухайн үеийн нэгж (тайлангийн snapshot)
   version                  INT NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, id),
   UNIQUE (task_id, assignee_membership_id),
@@ -645,7 +647,7 @@ CREATE TABLE approval_requests (
   UNIQUE (tenant_id,id,subject_kind),
   policy_version_id           UUID NOT NULL,
   matched_rule_code           VARCHAR(80) NOT NULL,
-  decision_mode               VARCHAR(40) NOT NULL,       -- 'AUTO_APPROVE', 'AUTO_APPROVE_WITH_NOTIFY', 'REQUIRE_APPROVAL'
+  decision_mode               VARCHAR(40) NOT NULL CHECK (decision_mode IN ('AUTO_APPROVE', 'AUTO_APPROVE_WITH_NOTIFY', 'REQUIRE_APPROVAL')),
   overload_guard              VARCHAR(30) NOT NULL DEFAULT 'REQUIRE_REASON',
   status                      approval_request_status NOT NULL DEFAULT 'PENDING',
   submitted_by                UUID NOT NULL,
@@ -671,7 +673,7 @@ CREATE TABLE approval_steps (
   sla_due_at              TIMESTAMPTZ NULL,
   reminded_at             TIMESTAMPTZ NULL,
   escalation_count        SMALLINT NOT NULL DEFAULT 0,
-  on_sla_breach           VARCHAR(40) NOT NULL DEFAULT 'NOTIFY_ONLY',
+  on_sla_breach           VARCHAR(40) NOT NULL DEFAULT 'NOTIFY_ONLY' CHECK (on_sla_breach IN ('NOTIFY_ONLY', 'ESCALATE', 'AUTO_REJECT')),
   decided_at              TIMESTAMPTZ NULL,
   version                 INT NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, id),
@@ -706,7 +708,7 @@ CREATE TABLE counter_proposals (
   proposed_hours           NUMERIC(6,2) NULL CHECK (proposed_hours IS NULL OR proposed_hours > 0),
   proposed_priority        task_priority NULL,
   rationale                TEXT NOT NULL,
-  status                   VARCHAR(20) NOT NULL DEFAULT 'OPEN', -- 'OPEN', 'ACCEPTED', 'REJECTED', 'WITHDRAWN'
+  status                   VARCHAR(20) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'ACCEPTED', 'REJECTED', 'WITHDRAWN')),
   responded_by             UUID NULL,
   responded_at             TIMESTAMPTZ NULL,
   created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -756,7 +758,7 @@ CREATE TABLE work_intervals (
   id UUID PRIMARY KEY,
   tenant_id UUID NOT NULL,
   membership_id UUID NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('WORK','TEACHING','PREP','MEETING','OTHER','LEAVE','HOLIDAY')),
+  kind TEXT NOT NULL CHECK (kind IN ('WORK','TEACHING','PREP','MEETING','OTHER')), -- LEAVE, HOLIDAY нь employee_leaves, calendar_holidays-д (дабхар эх сурвалжгүй)
   starts_at TIMESTAMPTZ NOT NULL,
   ends_at TIMESTAMPTZ NOT NULL CHECK (ends_at > starts_at),
   source_ref TEXT NOT NULL,
@@ -853,7 +855,7 @@ CREATE TABLE working_groups (
   secretary_id          UUID NULL,
   start_date            DATE NOT NULL DEFAULT CURRENT_DATE,
   end_date              DATE NULL,
-  status                VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', -- 'ACTIVE', 'EXPIRED', 'COMPLETED', 'ARCHIVED'
+  status                VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'EXPIRED', 'COMPLETED', 'ARCHIVED')),
   created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, chair_id) REFERENCES tenant_memberships(tenant_id, id),
@@ -967,7 +969,7 @@ CREATE TABLE meeting_minutes (
   recorded_by     UUID NOT NULL,
   summary         TEXT NOT NULL,
   decisions_json  JSONB NOT NULL DEFAULT '[]'::jsonb,
-  status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT',    -- 'DRAFT', 'FINALIZED'
+  status          VARCHAR(20) NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'FINALIZED')),
   finalized_at    TIMESTAMPTZ NULL,
   created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, id),

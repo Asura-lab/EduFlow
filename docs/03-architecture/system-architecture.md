@@ -77,7 +77,7 @@ flowchart TB
 | **UI & Styling** | `Tailwind CSS` + `shadcn/ui` (Radix UI) | Хүртээмжтэй (WCAG AA), хурдан хөгжүүлэх, consistent design system |
 | **Server State / Forms** | `TanStack Query` + `React Hook Form` + `Zod` | Optimistic UI, cache invalidation, frontend/backend schema давхцуулах |
 | **Org Chart Builder** | `React Flow` (`@xyflow/react`) | Засаглалын бүтцийг чирж байрлуулах, zoom/pan, node badge харуулах |
-| **Gantt Timeline View** | `SVAR React Gantt` эсвэл `Frappe Gantt` *(эсвэл custom SVG + virtualized grid)* | To-Do + Gantt хосолсон цагийн хуваарь, хамаарлын сум, zoom (өдөр/7 хоног/сар), drag-reschedule |
+| **Gantt Timeline View** | `Frappe Gantt` (MIT) *(эсвэл custom SVG + virtualized grid)* | To-Do + Gantt хосолсон цагийн хуваарь, хамаарлын сум, zoom (өдөр/7 хоног/сар), drag-reschedule |
 | **Charts / Heatmaps** | `Apache ECharts` эсвэл `Recharts` | Нэгжийн ачааллын дулааны зураглал (`heatmap`), stacked bar (`Active+Reserved+Proposed`) |
 | **i18n** | `next-intl` | Монгол (`mn`, үндсэн) + Англи (`en`) хос хэл |
 | **Backend API & Worker** | `NestJS` (TypeScript, Fastify adapter) | Хатуу модуль бүтэц, Dependency Injection, OpenAPI (`@nestjs/swagger`) |

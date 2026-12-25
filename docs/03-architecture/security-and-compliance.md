@@ -5,6 +5,17 @@
 
 ШМТК-ийн дотоод системийн хандалт, мэдээллийн хамгаалалт.
 
+Аюулгүй байдал нь энэ төслийн хамгийн өндөр приоритет. Систем байгууллагын дотоод, зарим тохиолдолд нууц мэдээлэл (харьяалал, ачаалал, гомдол, ёс зүйн хэрэг) дамжуулна. Дараах зарчмууд бүх шийдвэрд давуу:
+
+- **Default-deny:** эрхгүй хандалт 403 эсвэл 404. Хориглолт үргэлж ил тод бус, харин зөвшөөрөл тодорхой.
+- **Хамгийн бага эрх:** хэрэглэгч, модуль, worker бүр зөвхөн хэрэгтэй хандалттай.
+- **Гүн хамгаалалт:** RLS + API эрх + DTO шүүлт + UI нууцлал давхар давхаргаар.
+- **Бүрэн аудит:** хүн, хэзээ, юу, яагаад гэдэг устгагдахгүй бүртгэгдэнэ.
+- **Нууцлал: encrypt at rest + in transit.** Мэдээллийн хамгийн бага цуглуулалт.
+- **Аюулгүй байдал хөгжүүлэлттэй зэрэгцэнэ:** SR-01–SR-15 шалгуур тесттэй, CI-д ажиллана.
+
+Аюулгүй байдлын шаардлага хангагдахгүй бол систем нэвтрүүлэхгүй. Энэ зарчим functions эсвэл хугацаанаас давуу.
+
 ---
 
 ## 1. Аюул заналхийллийн загвар (STRIDE Threat Model)
@@ -42,7 +53,7 @@
 | `SR-12` | All | Constraint | **Transport & Storage Encryption:** TLS 1.3 (HSTS), DB encryption at rest (AES-256), S3 SSE-KMS, MFA secrets (`mfa_secret_enc`) app-level AES-256-GCM envelope encryption (key rotation дэмжих). | SSL Labs `A` үнэлгээ; DB dump-аас MFA secret plaintext-ээр уншигдахгүй. | High |
 | `SR-13` | All | Constraint | **OWASP Web Headers & CSRF:** Strict CSP, `SameSite=Lax; HttpOnly; Secure` cookie, CSRF token / Origin check, `parameterized queries` (SQLi хамгаалалт), output escaping (XSS). | OWASP ZAP baseline scan-д High/Critical олдвор `0`. | High |
 | `SR-14` | `T-09` | Functional | **Strict Pre-Approval Concealment (Шууд удирдлагын хатуу хаалт):** `task_targets.status`, `working_group_members.approval_status` эсвэл `activity_participants.approval_status` нь `PENDING_APPROVAL`, `COUNTER_PROPOSED`, `REJECTED`, `DRAFT` байх хугацаанд хариуцагч/уригдагч хэрэглэгчид: (1) notification/email/SSE **огт илгээхгүй**, (2) `/tasks/mine`, `/tasks/timeline`, `/calendar`, `/workload/me` жагсаалтад **оруулахгүй**, (3) `GET /tasks/:id` шууд дуудахад **`404 NOT_FOUND`** буцаана. | Захирал (`EXECUTIVE`) ч байсан даалгавар өгсний дараа, шууд удирдлага батлахаас өмнө ажилтан `0` мэдэгдэл авч, `GET /tasks/:id` → `404` буцаана. | High |
-| `SR-15` | `T-10` | Functional | **Independent Ethics Committee Isolation (Хараат бус байдлын хамгаалалт):** `is_independent = true` хороо (`ETHICS_COMMITTEE`) нь: (1) `parent_org_unit_id = NULL`, `privacy_level = 'RESTRICTED_MEMBERS'`, `lifespan_type = 'PERMANENT'` (DB `CHECK`), (2) `OWNER`/`ADMIN`/`EXECUTIVE`/`OBSERVER` ч гишүүн биш бол хэрэг, протокол, **`ethics_audit_logs`**-ыг уншиж чадахгүй (**тусад нь PostgreSQL RLS policy → `404`**), (3) `DIRECTIVE` илгээх → `403 INDEPENDENT_BODY_PROTECTED`, `OVERRIDE` → `403 INDEPENDENT_BODY_NO_OVERRIDE`, (4) Ашиг сонирхлын зөрчилтэй (хэрэгт нэр нь орсон) гишүүн автоматаар **`recused`** болж харах/санал өгөх эрхгүй, (5) `ANONYMOUS` өргөдөлд **`reporter_id`, `IP`, `User-Agent`, `request_id` огт хадгалахгүй** (зөвхөн `SHA-256` hash-тай нэг удаагийн `receipt_code`). | `TENANT_OWNER` / `EXECUTIVE` / `TENANT_ADMIN` өргөдлийн API болон `ethics_audit_logs` дуудахад `404`; `DIRECTIVE` → `403`; `ANONYMOUS` мөрөнд `IP`/`user_id` = `NULL`. | Critical |
+| `SR-15` | `T-10` | Functional | **Independent Ethics Committee Isolation (Хараат бус байдлын хамгаалалт):** `is_independent = true` хороо (`ETHICS_COMMITTEE`) нь: (1) `parent_org_unit_id = NULL`, `privacy_level = 'RESTRICTED_MEMBERS'`, `lifespan_type = 'PERMANENT'` (DB `CHECK`), (2) `OWNER`/`ADMIN`/`EXECUTIVE`/`OBSERVER` ч гишүүн биш бол хэрэг, протокол, **`ethics_audit_logs`**-ыг уншиж чадахгүй (**тусад нь PostgreSQL RLS policy → `404`**), (3) `DIRECTIVE` илгээх → `403 INDEPENDENT_BODY_PROTECTED`, `OVERRIDE` → `403 INDEPENDENT_BODY_NO_OVERRIDE`, (4) Ашиг сонирхлын зөрчилтэй (хэрэгт нэр нь орсон) гишүүн автоматаар **`recused`** болж харах/санал өгөх эрхгүй, (5) `ANONYMOUS` өргөдөлд **`reporter_id`, `IP`, `User-Agent`, `request_id` огт хадгалахгүй** (зөвхөн `SHA-256` hash-тай нэг удаагийн `receipt_code`). **Хамрах хүрээ: II шат** (эхний хувилбарт ethics хүснэгт, RLS, 404 логик хэрэгжихгүй). | `TENANT_OWNER` / `EXECUTIVE` / `TENANT_ADMIN` өргөдлийн API болон `ethics_audit_logs` дуудахад `404`; `DIRECTIVE` → `403`; `ANONYMOUS` мөрөнд `IP`/`user_id` = `NULL`. | Critical |
 
 ---
 

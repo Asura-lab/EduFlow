@@ -1,0 +1,56 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Test & coverage
+coverage/
+.nyc_output/
+
+# Docker volumes
+.docker-data/
+docker-data/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Local databases / dumps
+*.sql.gz
+*.dump
+pgdata/
+redis-data/
+minio-data/
+mailpit-data/
+
+# Misc
+.cache/
+tmp/
+
+# Serena (AI coding assistant local state)
+.serena/cache/
+.serena/project.local.yml
