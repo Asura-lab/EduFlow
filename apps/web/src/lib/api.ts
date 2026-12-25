@@ -1,0 +1,58 @@
+// API client: fetch wrapper with JWT access token + refresh cookie handling.
+const BASE = "/api/v1";
+
+let accessToken: string | null = null;
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+    public status: number,
+    public details?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+async function refreshAccessToken(): Promise<boolean> {
+  const res = await fetch(`${BASE}/auth/refresh`, { method: "POST", credentials: "include" });
+  if (!res.ok) return false;
+  const body = await res.json();
+  accessToken = body.data.accessToken;
+  return true;
+}
+
+export async function api<T = unknown>(
+  path: string,
+  options: { method?: string; body?: unknown; retry?: boolean } = {},
+): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: options.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    },
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    credentials: "include",
+  });
+
+  if (res.status === 401 && !options.retry) {
+    const ok = await refreshAccessToken();
+    if (ok) return api<T>(path, { ...options, retry: true });
+  }
+
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = body.error ?? {};
+    throw new ApiError(err.code ?? "UNKNOWN", err.message ?? "Алдаа гарлаа", res.status, err.details);
+  }
+  return body.data ?? body;
+}

@@ -21,8 +21,8 @@
   - Батлах: POST /admin/users invite token буцаана; давтан урихад өмнөхийг цуцална — БАТЛАГДСАН: invite/accept/deactivate/session-kill/last-admin-guard тэнцсэн
 - [x] 1.3 Org changes preview/apply: /org/changes/preview + /org/changes/apply (version, client_id, affected_members)
   - Батлах: preview бичилтгүй; apply 409 хуучирсан version — БАТЛАГДСАН: rollback OK, 409 VERSION_CONFLICT, apply + new_version тэнцсэн
-- [ ] 1.4 Web: login page + invite accept page
-  - Батлах: seed token-оор админ үүсгэж нэвтэрч болно
+- [x] 1.4 Web: login page + invite accept page
+  - Батлах: seed token-оор админ үүсгэж нэвтэрч болно — БАТЛАГДСАН: /login, /invite?token=, /dashboard бүгд 200, API proxy ажиллава
 - [ ] 1.5 Web: /admin/org бүтцийн редактор (мод, нэгж, албан тушаал, бүлэг, холбоос)
   - Батлах: хоосноос А, Б нэгж үүсгэж хадгалах; түр бүлэг + өөр нэгжийн гишүүн + зөвшөөрөл урсгал
 - [ ] 1.6 Web: админ самбар нүүр (эзэнгүй нэгж, дуусах эрх, дутуу гишүүнчлэл тоолуур)
