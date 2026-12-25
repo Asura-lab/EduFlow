@@ -1,0 +1,330 @@
+import { Inject, Injectable } from "@nestjs/common";
+import { DomainError } from "@eduflow/shared";
+import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
+import { TenantContextService } from "../../platform/db/tenant-context.service.js";
+import type { CreateTaskInput, TimeLogInput, ProgressInput, ReviewInput } from "./task.schemas.js";
+
+// Tasks module (S03-S06): create, submit -> approval gate, SR-14 concealment,
+// time logs, progress, review. Status rollup: worst assignee -> target -> task.
+@Injectable()
+export class TasksService {
+  constructor(
+    @Inject(DB_POOL) private readonly pool: DBPool,
+    @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
+  ) {}
+
+  async create(tenantId: string, requesterMembershipId: string, input: CreateTaskInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      // DIRECTIVE flows downward only (approval-policy-engine §1)
+      if (input.assignment_kind === "DIRECTIVE") {
+        for (const t of input.targets) {
+          if (t.target_type !== "PERSON" && t.target_type !== "ORG_UNIT") {
+            throw new DomainError("DIRECTIVE_DOWNWARD_ONLY", "Тушаал зөвхөн хүн эсвэл доош нэгжид өгнө.");
+          }
+        }
+      }
+
+      const year = new Date().getFullYear();
+      const seq = await c.query(
+        "SELECT count(*)::int AS n FROM tasks WHERE tenant_id = $1 AND task_code LIKE $2",
+        [tenantId, `TSK-${year}-%`],
+      );
+      const taskCode = `TSK-${year}-${String(seq.rows[0].n + 1).padStart(4, "0")}`;
+
+      const { rows } = await c.query(
+        `INSERT INTO tasks
+           (id, tenant_id, task_code, title, description, category_id, requester_membership_id,
+            assignment_kind, directive_ref_no, priority, status, start_at, due_at, original_due_at,
+            original_estimated_hours, estimated_hours, estimate_basis, expected_result, is_private)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $13, $13, $14, $15, $16)
+         RETURNING *`,
+        [
+          tenantId, taskCode, input.title, input.description ?? null, input.category_id ?? null,
+          requesterMembershipId, input.assignment_kind, input.directive_ref_no ?? null,
+          input.priority, input.mode === "SUBMIT" ? "PENDING_APPROVAL" : "DRAFT",
+          input.start_at ?? null, input.due_at, input.estimated_hours ?? null,
+          input.estimate_basis ?? null, input.expected_result ?? null, input.is_private,
+        ],
+      );
+      const task = rows[0];
+
+      for (const t of input.targets) {
+        await c.query(
+          `INSERT INTO task_targets
+             (id, tenant_id, task_id, target_type, target_membership_id, target_org_unit_id, target_working_group_id,
+              requested_hours, effective_due_at, effective_priority, status)
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [
+            tenantId, task.id, t.target_type, t.membership_id ?? null, t.org_unit_id ?? null, t.working_group_id ?? null,
+            t.requested_hours ?? null, input.due_at, input.priority,
+            input.mode === "SUBMIT" ? "PENDING_APPROVAL" : "DRAFT",
+          ],
+        );
+      }
+
+      for (const item of input.checklists) {
+        await c.query(
+          "INSERT INTO task_checklists (id, tenant_id, task_id, title) VALUES (gen_random_uuid(), $1, $2, $3)",
+          [tenantId, task.id, item.title],
+        );
+      }
+
+      if (input.mode === "SUBMIT") {
+        // First approval step: requester's direct manager (resolved via org module ManagerResolver).
+        // SR-14: no task_assignees rows, no notifications until approval.
+        const manager = await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+        const policyVersion = (await c.query(
+          "SELECT active_version_id FROM approval_policies WHERE tenant_id = $1 AND is_default = true LIMIT 1",
+          [tenantId],
+        )).rows[0]?.active_version_id;
+        if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
+
+        const req = await c.query(
+          `INSERT INTO approval_requests
+             (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
+              status, submitted_by, workload_snapshot_on_submit)
+           SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, '{}'::jsonb
+             FROM task_targets tt WHERE tt.task_id = $1 LIMIT 1 RETURNING id`,
+          [task.id, policyVersion, requesterMembershipId],
+        );
+        const requestId = req.rows[0].id;
+        await c.query(
+          `INSERT INTO approval_steps
+             (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
+           VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
+          [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
+        );
+      }
+
+      return task;
+    });
+  }
+
+  private async resolveRequesterManager(c: { query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }, tenantId: string, membershipId: string): Promise<string> {
+    // PRIMARY line first
+    const line = await c.query(
+      "SELECT manager_membership_id, manager_position_id FROM reporting_lines WHERE subordinate_membership_id = $1 AND line_type = 'PRIMARY' AND effective_to IS NULL LIMIT 1",
+      [membershipId],
+    );
+    const l = line.rows[0];
+    if (l?.manager_membership_id) return l.manager_membership_id as string;
+    if (l?.manager_position_id) {
+      const holder = await c.query(
+        "SELECT membership_id FROM position_assignments WHERE position_id = $1 AND tenant_id = $2 AND effective_to IS NULL LIMIT 1",
+        [l.manager_position_id, tenantId],
+      );
+      if (holder.rows[0]) return holder.rows[0].membership_id as string;
+    }
+    // fallback: unit head
+    const head = await c.query(
+      `SELECT u.head_position_id FROM position_assignments pa
+         JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+         JOIN org_units u ON u.id = p.org_unit_id AND u.tenant_id = p.tenant_id
+        WHERE pa.membership_id = $1 AND pa.effective_to IS NULL ORDER BY pa.is_primary DESC LIMIT 1`,
+      [membershipId],
+    );
+    if (head.rows[0]?.head_position_id) {
+      const holder = await c.query(
+        "SELECT membership_id FROM position_assignments WHERE position_id = $1 AND tenant_id = $2 AND effective_to IS NULL LIMIT 1",
+        [head.rows[0].head_position_id, tenantId],
+      );
+      if (holder.rows[0] && holder.rows[0].membership_id !== membershipId) return holder.rows[0].membership_id as string;
+    }
+    // TOP_OF_TREE fallback: the tenant's single top manager approves when no line/head exists
+    // (docs/02-domain/governance-and-org-model.md §4 step 3c)
+    const top = await c.query(
+      "SELECT id FROM tenant_memberships WHERE tenant_id = $1 AND is_top_manager = true AND status = 'ACTIVE' LIMIT 1",
+      [tenantId],
+    );
+    if (top.rows[0]) return top.rows[0].id as string;
+    throw new DomainError("POLICY_BLOCKED", "Шууд удирдлага олдсонгүй (MANAGER_MISSING).");
+  }
+
+  // SR-14: assignee sees only APPROVED+ tasks. Requester/manager see their own.
+  async list(tenantId: string, membershipId: string, scope: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      if (scope === "assigned_to_me") {
+        const { rows } = await c.query(
+          `SELECT t.* FROM tasks t
+             JOIN task_assignees ta ON ta.task_id = t.id AND ta.tenant_id = t.tenant_id
+            WHERE ta.assignee_membership_id = $1 AND t.status IN ('APPROVED','IN_PROGRESS','BLOCKED','IN_REVIEW','CHANGES_REQUESTED')
+            ORDER BY t.due_at`,
+          [membershipId],
+        );
+        return rows;
+      }
+      // created_by_me and default: requester view
+      const { rows } = await c.query(
+        "SELECT * FROM tasks WHERE requester_membership_id = $1 ORDER BY created_at DESC",
+        [membershipId],
+      );
+      return rows;
+    });
+  }
+
+  async getById(tenantId: string, membershipId: string, taskId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query("SELECT * FROM tasks WHERE id = $1", [taskId]);
+      const task = rows[0];
+      if (!task) throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+      const isRequester = task.requester_membership_id === membershipId;
+      if (!isRequester) {
+        // SR-14: assignee can only see APPROVED+; others get 404 like non-existent
+        const approved = await c.query(
+          "SELECT 1 FROM task_assignees WHERE task_id = $1 AND assignee_membership_id = $2 LIMIT 1",
+          [taskId, membershipId],
+        );
+        const statusOk = ["APPROVED", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "CHANGES_REQUESTED", "COMPLETED"].includes(task.status as string);
+        if (approved.rows.length === 0 || !statusOk) {
+          throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+        }
+      }
+      const assignees = await c.query(
+        "SELECT * FROM task_assignees WHERE task_id = $1",
+        [taskId],
+      );
+      const checklists = await c.query(
+        "SELECT * FROM task_checklists WHERE task_id = $1 ORDER BY sort_order",
+        [taskId],
+      );
+      return { ...task, assignees: assignees.rows, checklists: checklists.rows };
+    });
+  }
+
+  async cancel(tenantId: string, taskId: string, reason: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query(
+        "UPDATE tasks SET status = 'CANCELLED', archived_at = now(), version = version + 1 WHERE id = $1 AND status IN ('DRAFT','PENDING_APPROVAL','APPROVED','IN_PROGRESS','BLOCKED','CHANGES_REQUESTED') RETURNING id",
+        [taskId],
+      );
+      if (rows.length === 0) throw new DomainError("INVALID_STATE_TRANSITION", "Даалгаврыг цуцлах боломжгүй.");
+      void reason;
+      return { ok: true };
+    });
+  }
+
+  async addTimeLog(tenantId: string, membershipId: string, assigneeId: string, input: TimeLogInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const owner = await c.query(
+        "SELECT id, task_id FROM task_assignees WHERE id = $1 AND assignee_membership_id = $2",
+        [assigneeId, membershipId],
+      );
+      if (!owner.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
+      const { rows } = await c.query(
+        `INSERT INTO task_time_logs (id, tenant_id, task_assignee_id, membership_id, work_date, hours, note)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6) RETURNING *`,
+        [tenantId, assigneeId, membershipId, input.work_date, input.hours, input.note ?? null],
+      );
+      await c.query(
+        "UPDATE task_assignees SET logged_hours_total = logged_hours_total + $2 WHERE id = $1",
+        [assigneeId, input.hours],
+      );
+      return rows[0];
+    });
+  }
+
+  async updateProgress(tenantId: string, membershipId: string, assigneeId: string, input: ProgressInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const cur = await c.query(
+        "SELECT status::text AS status, progress_pct FROM task_assignees WHERE id = $1 AND assignee_membership_id = $2 FOR UPDATE",
+        [assigneeId, membershipId],
+      );
+      if (!cur.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
+      const newStatus = input.status ?? cur.rows[0].status;
+      const newPct = input.progress_pct ?? cur.rows[0].progress_pct;
+
+      // Status rollup rule: BLOCKED > CHANGES_REQUESTED > IN_REVIEW > IN_PROGRESS
+      const { rows: taskRow } = await c.query(
+        "SELECT task_id FROM task_assignees WHERE id = $1",
+        [assigneeId],
+      );
+      const taskId = taskRow[0].task_id;
+
+      await c.query(
+        `UPDATE task_assignees SET status = $2::task_status, progress_pct = $3,
+            blocked_reason = $4, started_at = COALESCE(started_at, CASE WHEN $2 = 'IN_PROGRESS' THEN now() END),
+            submitted_review_at = CASE WHEN $2 = 'IN_REVIEW' THEN now() ELSE submitted_review_at END,
+            version = version + 1
+          WHERE id = $1`,
+        [assigneeId, newStatus, newPct, input.blocked_reason ?? null],
+      );
+      await c.query(
+        `INSERT INTO task_status_history (id, tenant_id, task_assignee_id, from_status, to_status, changed_by, reason)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`,
+        [tenantId, assigneeId, cur.rows[0].status, newStatus, membershipId, input.blocked_reason ?? null],
+      );
+
+      // Roll up assignee statuses to the task
+      const rollup = await c.query(
+        `SELECT array_agg(status::text) AS statuses FROM task_assignees WHERE task_id = $1`,
+        [taskId],
+      );
+      const statuses = (rollup.rows[0]?.statuses ?? []) as string[];
+      const worst = statuses.includes("BLOCKED") ? "BLOCKED"
+        : statuses.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED"
+        : statuses.includes("IN_REVIEW") ? "IN_REVIEW"
+        : statuses.includes("IN_PROGRESS") ? "IN_PROGRESS"
+        : statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
+        : "APPROVED";
+      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE id = $1", [taskId, worst]);
+      return { status: newStatus, progress_pct: newPct, task_status: worst };
+    });
+  }
+
+  async review(tenantId: string, reviewerId: string, assigneeId: string, input: ReviewInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const cur = await c.query(
+        "SELECT task_id, status::text AS status FROM task_assignees WHERE id = $1 FOR UPDATE",
+        [assigneeId],
+      );
+      if (!cur.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
+      const taskId = cur.rows[0].task_id;
+      if (cur.rows[0].status !== "IN_REVIEW") {
+        throw new DomainError("INVALID_STATE_TRANSITION", "Хянах төлөвт байгаа ажил л хүлээн авна.");
+      }
+
+      if (input.action === "APPROVE_COMPLETION") {
+        // S06: all checklists done before closing
+        const undone = await c.query(
+          "SELECT count(*)::int AS n FROM task_checklists WHERE task_id = $1 AND is_done = false",
+          [taskId],
+        );
+        if (undone.rows[0].n > 0) {
+          throw new DomainError("POLICY_BLOCKED", "Шалгуур бүр биелээгүй тул хаах боломжгүй.");
+        }
+        await c.query(
+          "UPDATE task_assignees SET status = 'COMPLETED', completed_at = now(), version = version + 1 WHERE id = $1",
+          [assigneeId],
+        );
+      } else {
+        if (!input.reason || input.reason.trim().length === 0) {
+          throw new DomainError("VALIDATION_ERROR", "Буцаах шалтгаан заавал бичнэ.");
+        }
+        await c.query(
+          "UPDATE task_assignees SET status = 'CHANGES_REQUESTED', blocked_reason = $2, version = version + 1 WHERE id = $1",
+          [assigneeId, input.reason],
+        );
+      }
+      await c.query(
+        `INSERT INTO task_status_history (id, tenant_id, task_assignee_id, from_status, to_status, changed_by, reason)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`,
+        [tenantId, assigneeId, cur.rows[0].status, input.action === "APPROVE_COMPLETION" ? "COMPLETED" : "CHANGES_REQUESTED", reviewerId, input.reason ?? null],
+      );
+
+      // Roll up to task
+      const rollup = await c.query("SELECT array_agg(status::text) AS statuses FROM task_assignees WHERE task_id = $1", [taskId]);
+      const statuses = (rollup.rows[0]?.statuses ?? []) as string[];
+      const worst = statuses.includes("BLOCKED") ? "BLOCKED"
+        : statuses.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED"
+        : statuses.includes("IN_REVIEW") ? "IN_REVIEW"
+        : statuses.includes("IN_PROGRESS") ? "IN_PROGRESS"
+        : statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
+        : "APPROVED";
+      const { rows: doneRows } = await c.query(
+        "UPDATE tasks SET status = $2::task_status, completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE completed_at END, version = version + 1 WHERE id = $1 RETURNING status::text AS status",
+        [taskId, worst],
+      );
+      return { task_status: doneRows[0]?.status };
+    });
+  }
+}

@@ -628,6 +628,36 @@ export class ApprovalsService {
     actorMembershipId: string,
     tx: QueryableClient,
   ): Promise<void> {
+    // SR-14 gate lifts on APPROVE: create the assignee row now (target was PERSON with one membership)
+    if (decidedStatus === "APPROVED") {
+      const target = await tx.query<{ target_type: string; target_membership_id: string | null }>(
+        `SELECT target_type::text AS target_type, target_membership_id FROM task_targets
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, taskTargetId],
+      );
+      const t = target.rows[0];
+      if (t?.target_type === "PERSON" && t.target_membership_id) {
+        const existing = await tx.query(
+          "SELECT 1 FROM task_assignees WHERE tenant_id = $1 AND task_id = $2 AND assignee_membership_id = $3",
+          [tenantId, taskId, t.target_membership_id],
+        );
+        if (existing.rows.length === 0) {
+          await tx.query(
+            `INSERT INTO task_assignees
+               (id, tenant_id, task_id, task_target_id, assignee_membership_id, status,
+                allocated_hours, effective_due_at, effective_priority, assigned_unit_id)
+             SELECT gen_random_uuid(), $1, $2, $3, $4, 'APPROVED',
+                    tt.requested_hours, tt.effective_due_at, tt.effective_priority,
+                    (SELECT p.org_unit_id FROM positions p
+                      JOIN position_assignments pa ON pa.position_id = p.id AND pa.tenant_id = p.tenant_id
+                     WHERE p.tenant_id = $1 AND pa.membership_id = $4 AND pa.effective_to IS NULL LIMIT 1)
+               FROM task_targets tt WHERE tt.tenant_id = $1 AND tt.id = $3`,
+            [tenantId, taskId, taskTargetId, t.target_membership_id],
+          );
+        }
+      }
+    }
+
     // assignee row: single assignee for PERSON target
     const assigneeRes = await tx.query<{ id: string; status: string; version: number }>(
       `SELECT id, status::text AS status, version FROM task_assignees

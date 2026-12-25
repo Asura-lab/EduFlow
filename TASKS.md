@@ -30,8 +30,8 @@
 
 ## 2. Ажил, батлах урсгал S03–S05
 
-- [ ] 2.1 Tasks модуль backend: үүсгэх (targets, original_due_at), submit -> approval_request, SR-14 concealment
-  - Батлах: PENDING үед assignee 0 мэдэгдэл, GET /tasks/:id 404
+- [x] 2.1 Tasks модуль backend: үүсгэх (targets, original_due_at), submit -> approval_request, SR-14 concealment
+  - Батлах: PENDING үед assignee 0 мэдэгдэл, GET /tasks/:id 404 — БАТЛАГДСАН: create->PENDING->inbox->APPROVE->assignee, assigned_to_me SR-14 тэнцсэн
 - [ ] 2.2 Approvals модуль backend: inbox, decide (advisory lock), COUNTER_PROPOSE, DIRECTIVE actions
   - Батлах: зэрэг 2 шийдвэр нэг нь 409; DIRECTIVE-д REJECT 422
 - [ ] 2.3 Workload модуль backend: calculator (C, r_t, bands), preview API, visibility modes
