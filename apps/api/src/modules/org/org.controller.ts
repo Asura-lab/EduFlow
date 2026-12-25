@@ -107,4 +107,19 @@ export class OrgController {
   resolveManager(@Req() req: AuthenticatedRequest, @Param("membershipId") membershipId: string) {
     return this.org.resolveManager(req.user.tenantId, membershipId);
   }
+
+  @Post("changes/preview")
+  @RequirePermissions("org:write")
+  previewChanges(@Req() req: AuthenticatedRequest, @Body() body: { version: number; changes: unknown[] }) {
+    return this.org.previewChanges(req.user.tenantId, body.version, body.changes ?? []);
+  }
+
+  @Post("changes/apply")
+  @RequirePermissions("org:write")
+  applyChanges(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: { version: number; changes: { client_id: string; operation: string; data: unknown }[] },
+  ) {
+    return this.org.applyChanges(req.user.tenantId, body.version, body.changes ?? []);
+  }
 }

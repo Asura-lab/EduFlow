@@ -294,4 +294,148 @@ export class OrgService {
     );
     return rows[0]?.membership_id ?? null;
   }
+
+  // S10 batch editor: preview applies changes in a transaction and ROLLS BACK, returning affected members.
+  // Apply runs the same batch for real under a tenant_settings row lock (org_version optimistic check).
+  async previewChanges(tenantId: string, clientVersion: number, changes: unknown[]) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const result = await this.applyBatch(c, tenantId, changes, { dryRun: true });
+      await c.query("ROLLBACK"); // discard all writes; runInTenant will also roll back on throw-safe path
+      return result;
+    });
+  }
+
+  async applyChanges(tenantId: string, clientVersion: number, changes: { client_id: string; operation: string; data: unknown }[]) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const lock = await c.query("SELECT org_version FROM tenant_settings WHERE tenant_id = $1 FOR UPDATE", [tenantId]);
+      const dbVersion = lock.rows[0]?.org_version;
+      if (dbVersion === undefined) throw new DomainError("NOT_FOUND", "Tenant тохиргоо олдсонгүй.");
+      if (Number(dbVersion) !== clientVersion) {
+        throw new DomainError("VERSION_CONFLICT", "Бүтцийн хувилбар хуучирсан. Дахин ачаална уу.", { current_version: Number(dbVersion) });
+      }
+      const result = await this.applyBatch(c, tenantId, changes, { dryRun: false });
+      await c.query("UPDATE tenant_settings SET org_version = org_version + 1, updated_at = now() WHERE tenant_id = $1", [tenantId]);
+      return { ...result, new_version: Number(dbVersion) + 1 };
+    });
+  }
+
+  private async applyBatch(
+    c: QueryableClient,
+    tenantId: string,
+    changes: unknown[],
+    opts: { dryRun: boolean },
+  ) {
+    const clientIds = new Map<string, string>(); // client_id -> created entity id
+    const affectedMembers = new Set<string>();
+    const warnings: string[] = [];
+    const errors: { row: number; reason: string }[] = [];
+
+    for (let i = 0; i < changes.length; i++) {
+      const ch = changes[i] as { client_id?: string; operation?: string; data?: Record<string, unknown> };
+      try {
+        if (!ch.operation || !ch.data) throw new DomainError("VALIDATION_ERROR", "operation, data заавал.");
+        switch (ch.operation) {
+          case "create_unit": {
+            // Inline create: applyBatch already runs inside a tenant transaction; calling
+            // createUnit would open a nested runInTenant (nested BEGIN -> error).
+            const { rows } = await c.query(
+              `INSERT INTO org_units (id, tenant_id, unit_type_id, parent_id, code, name, head_position_id, sort_order)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+              [tenantId, ch.data.unit_type_id, ch.data.parent_id ?? null, ch.data.code ?? null, ch.data.name, ch.data.head_position_id ?? null, ch.data.sort_order ?? 0],
+            );
+            await this.insertClosureRows(c, tenantId, rows[0].id, (ch.data.parent_id as string) ?? null);
+            if (ch.client_id) clientIds.set(ch.client_id, rows[0].id);
+            break;
+          }
+          case "move_unit": {
+            const unitId = ch.data.unit_id as string;
+            const newParent = (ch.data.new_parent_id as string) ?? null;
+            if (newParent) {
+              const cycle = await c.query("SELECT 1 FROM org_unit_closure WHERE ancestor_id = $1 AND descendant_id = $2", [unitId, newParent]);
+              if (cycle.rows.length > 0) throw new DomainError("ORG_CYCLE_DETECTED", "Мөчлөг үүснэ.");
+            }
+            await c.query(
+              `DELETE FROM org_unit_closure a USING org_unit_closure d
+                WHERE a.descendant_id = d.descendant_id AND d.ancestor_id = $1 AND a.ancestor_id <> $1 AND a.tenant_id = $2`,
+              [unitId, tenantId],
+            );
+            await c.query("UPDATE org_units SET parent_id = $2, version = version + 1, updated_at = now() WHERE id = $1 AND tenant_id = $2", [unitId, tenantId]);
+            if (newParent) {
+              await c.query(
+                `INSERT INTO org_unit_closure (tenant_id, ancestor_id, descendant_id, depth)
+                 SELECT a.ancestor_id, d.descendant_id, a.depth + d.depth + 1
+                   FROM org_unit_closure a, org_unit_closure d
+                  WHERE a.descendant_id = $2 AND d.ancestor_id = $1`,
+                [unitId, newParent],
+              );
+            }
+            break;
+          }
+          case "archive_unit": {
+            const { rows: arch } = await c.query(
+              "UPDATE org_units SET is_active = false, archived_at = now(), version = version + 1 WHERE id = $1 AND tenant_id = $2 RETURNING id",
+              [ch.data.unit_id, tenantId],
+            );
+            if (arch.length === 0) throw new DomainError("NOT_FOUND", "Нэгж олдсонгүй.");
+            break;
+          }
+          case "create_position": {
+            await c.query(
+              `INSERT INTO positions (id, tenant_id, org_unit_id, code, title, rank_level, is_managerial)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`,
+              [tenantId, ch.data.org_unit_id, ch.data.code ?? null, ch.data.title, ch.data.rank_level ?? 10, ch.data.is_managerial ?? false],
+            );
+            break;
+          }
+          case "assign_position": {
+            await c.query(
+              `INSERT INTO position_assignments (id, tenant_id, membership_id, position_id, is_primary, fte_ratio, effective_from, effective_to)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)`,
+              [tenantId, ch.data.membership_id, ch.data.position_id, ch.data.is_primary ?? true, ch.data.fte_ratio ?? 1, ch.data.effective_from, ch.data.effective_to ?? null],
+            );
+            affectedMembers.add(ch.data.membership_id as string);
+            break;
+          }
+          case "set_reporting_line": {
+            await c.query(
+              `INSERT INTO reporting_lines
+                 (id, tenant_id, subordinate_membership_id, subordinate_position_id, manager_membership_id, manager_position_id, line_type, effective_from, effective_to)
+               VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)`,
+              [tenantId, ch.data.subordinate_membership_id, ch.data.subordinate_position_id ?? null,
+               ch.data.manager_membership_id ?? null, ch.data.manager_position_id ?? null,
+               ch.data.line_type ?? "PRIMARY", ch.data.effective_from, ch.data.effective_to ?? null],
+            );
+            affectedMembers.add(ch.data.subordinate_membership_id as string);
+            break;
+          }
+          case "end_reporting_line": {
+            await c.query(
+              "UPDATE reporting_lines SET effective_to = CURRENT_DATE WHERE id = $1 AND tenant_id = $2 AND effective_to IS NULL",
+              [ch.data.line_id, tenantId],
+            );
+            break;
+          }
+          default:
+            throw new DomainError("VALIDATION_ERROR", `Үйлдэл танигдсангүй: ${ch.operation}`);
+        }
+      } catch (err) {
+        const msg = err instanceof DomainError ? err.message : "Дотоод алдаа";
+        errors.push({ row: i + 1, reason: msg });
+        if (opts.dryRun) {
+          // dry run: undo this change's writes by rolling the whole thing at the end
+          continue;
+        }
+        throw err; // apply is all-or-nothing
+      }
+    }
+    if (errors.length > 0 && opts.dryRun) {
+      // report all problems without committing anything
+    }
+    return {
+      client_id_map: Object.fromEntries(clientIds),
+      affected_members: [...affectedMembers].filter(Boolean),
+      warnings,
+      errors,
+    };
+  }
 }
