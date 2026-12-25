@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck shared + api + web
+        run: |
+          pnpm --filter @eduflow/shared typecheck
+          pnpm --filter @eduflow/api typecheck
+          pnpm --filter @eduflow/web typecheck
+
+  api-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build API
+        run: pnpm --filter @eduflow/api exec tsc
+
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build web
+        run: pnpm --filter @eduflow/web build
+
+  migration-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: eduflow
+          POSTGRES_PASSWORD: eduflow_test
+          POSTGRES_DB: eduflow
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U eduflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install pg
+      - name: Apply migrations twice (idempotency = DEV01)
+        env:
+          DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
+        run: |
+          node scripts/migrate.mjs
+          node scripts/migrate.mjs
+      - name: Verify RLS fail-closed (SR-01)
+        env:
+          DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
+        run: node scripts/rls-check.mjs
