@@ -4,6 +4,7 @@ import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
 import { WorkloadCalculatorService } from "../approvals/workload-calculator.service.js";
 import type { CreateTaskInput, TimeLogInput, ProgressInput, ReviewInput, UpdateTaskInput } from "./task.schemas.js";
+import type { HandoverInput } from "./handover.schemas.js";
 
 // Tasks module (S03-S06): create, submit -> approval gate, SR-14 concealment,
 // time logs, progress, review. Status rollup: worst assignee -> target -> task.
@@ -377,6 +378,36 @@ export class TasksService {
     });
   }
 
+  // S06 checklist toggle: only an assignee on this task (or its requester) may mark items.
+  async toggleChecklist(
+    tenantId: string,
+    membershipId: string,
+    taskId: string,
+    itemId: string,
+    input: { is_done: boolean },
+  ) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const access = await c.query(
+        `SELECT 1 FROM tasks t
+           LEFT JOIN task_assignees ta ON ta.task_id = t.id AND ta.assignee_membership_id = $3
+          WHERE t.tenant_id = $1 AND t.id = $2 AND (t.requester_membership_id = $3 OR ta.id IS NOT NULL)
+          LIMIT 1`,
+        [tenantId, taskId, membershipId],
+      );
+      if (access.rows.length === 0) throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+      const { rows } = await c.query(
+        `UPDATE task_checklists
+            SET is_done = $4, done_by = CASE WHEN $4 THEN $3::uuid ELSE NULL END,
+                done_at = CASE WHEN $4 THEN now() ELSE NULL END
+          WHERE tenant_id = $1 AND task_id = $2 AND id = $5
+          RETURNING *`,
+        [tenantId, taskId, membershipId, input.is_done, itemId],
+      );
+      if (!rows[0]) throw new DomainError("NOT_FOUND", "Шалгуур олдсонгүй.");
+      return rows[0];
+    });
+  }
+
   async review(tenantId: string, reviewerId: string, assigneeId: string, input: ReviewInput) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {
       const cur = await c.query(
@@ -431,6 +462,155 @@ export class TasksService {
         [taskId, worst],
       );
       return { task_status: doneRows[0]?.status };
+    });
+  }
+
+  // S08 handover (api-spec §1): requester moves remaining work to a new person.
+  // Old row keeps its own logged hours and closes (transferred_at). The new row
+  // starts as PENDING_APPROVAL -> a fresh approval request opens for the new
+  // person's manager (SR-14: nothing visible to the new assignee until approval).
+  async handover(tenantId: string, membershipId: string, assigneeId: string, input: HandoverInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const cur = await c.query<{
+        task_id: string;
+        task_target_id: string | null;
+        assignee_membership_id: string;
+        allocated_hours: string | null;
+        logged_hours_total: string;
+        status: string;
+        effective_due_at: Date;
+        effective_priority: string;
+      }>(
+        `SELECT ta.task_id, ta.task_target_id, ta.assignee_membership_id, ta.allocated_hours,
+                ta.logged_hours_total, ta.status::text AS status, ta.effective_due_at,
+                ta.effective_priority::text AS effective_priority
+           FROM task_assignees ta
+          WHERE ta.tenant_id = $1 AND ta.id = $2 FOR UPDATE`,
+        [tenantId, assigneeId],
+      );
+      const curRow = cur.rows[0];
+      if (!curRow) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
+
+      // Requester (or the assignee themself) performs the handover.
+      const taskRes = await c.query<{ requester_membership_id: string }>(
+        "SELECT requester_membership_id FROM tasks WHERE tenant_id = $1 AND id = $2",
+        [tenantId, curRow.task_id],
+      );
+      const isRequester = taskRes.rows[0]?.requester_membership_id === membershipId;
+      const isAssignee = curRow.assignee_membership_id === membershipId;
+      if (!isRequester && !isAssignee) {
+        throw new DomainError("FORBIDDEN", "Зөвхөн захиалагч эсвэл гүйцэтгэгч шилжүүлнэ.");
+      }
+      if (!["APPROVED", "IN_PROGRESS", "BLOCKED", "CHANGES_REQUESTED"].includes(curRow.status)) {
+        throw new DomainError("INVALID_STATE_TRANSITION", "Энэ төлөвт шилжүүлэх боломжгүй.", { status: curRow.status });
+      }
+      if (input.to_membership_id === curRow.assignee_membership_id) {
+        throw new DomainError("VALIDATION_ERROR", "Өөрөө өөртөө шилжүүлэхгүй.");
+      }
+      const allocated = curRow.allocated_hours !== null ? Number(curRow.allocated_hours) : 0;
+      const logged = Number(curRow.logged_hours_total);
+      if (input.remaining_hours > allocated - logged) {
+        throw new DomainError("VALIDATION_ERROR", "Үлдэгдэл цаг хуваарилсан цагаас хэтэрсэн.", {
+          allocated,
+          logged,
+          requested: input.remaining_hours,
+        });
+      }
+
+      // New person's unit at handover time (PRD S07: unit snapshot stays with the era).
+      const unitRes = await c.query<{ org_unit_id: string | null }>(
+        `SELECT p.org_unit_id FROM position_assignments pa
+           JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+          WHERE p.tenant_id = $1 AND pa.membership_id = $2 AND pa.effective_to IS NULL
+          ORDER BY pa.is_primary DESC LIMIT 1`,
+        [tenantId, input.to_membership_id],
+      );
+      const newDue = input.due_at ? new Date(input.due_at) : curRow.effective_due_at;
+
+      // Close old row: keep its own logged hours, mark transferred.
+      await c.query(
+        `UPDATE task_assignees
+            SET status = 'CANCELLED', transferred_at = now(), version = version + 1
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, assigneeId],
+      );
+      await c.query(
+        `INSERT INTO task_status_history (id, tenant_id, task_assignee_id, from_status, to_status, changed_by, reason)
+         VALUES (gen_random_uuid(), $1, $2, $3::task_status, 'CANCELLED', $4, $5)`,
+        [tenantId, assigneeId, curRow.status, membershipId, input.reason],
+      );
+
+      // New assignee row in PENDING_APPROVAL; no visibility until approved (SR-14).
+      const inserted = await c.query<{ id: string }>(
+        `INSERT INTO task_assignees
+           (id, tenant_id, task_id, task_target_id, assignee_membership_id, status,
+            allocated_hours, logged_hours_total, progress_pct, effective_due_at,
+            effective_priority, assigned_unit_id)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, 'PENDING_APPROVAL', $5, 0, 0, $6, $7, $8)
+         RETURNING id`,
+        [
+          tenantId,
+          curRow.task_id,
+          curRow.task_target_id,
+          input.to_membership_id,
+          input.remaining_hours,
+          newDue,
+          curRow.effective_priority,
+          unitRes.rows[0]?.org_unit_id ?? null,
+        ],
+      );
+      const newAssigneeId = inserted.rows[0]?.id;
+      if (!newAssigneeId) throw new DomainError("DATA_INCOMPLETE", "Шинэ гүйцэтгэгчийн мөр үүсээгүй.");
+
+      // Fresh approval request for the new person's manager.
+      const policyVersion = (await c.query(
+        "SELECT active_version_id FROM approval_policies WHERE tenant_id = $1 AND is_default = true LIMIT 1",
+        [tenantId],
+      )).rows[0]?.active_version_id;
+      if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
+      const manager = await this.resolveRequesterManager(c, tenantId, input.to_membership_id);
+      const req = await c.query<{ id: string }>(
+        `INSERT INTO approval_requests
+           (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
+            status, submitted_by, workload_snapshot_on_submit)
+         VALUES (gen_random_uuid(), $1, $2, 'TASK', $3, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $4, '{}'::jsonb)
+         RETURNING id`,
+        [tenantId, curRow.task_target_id, policyVersion, membershipId],
+      );
+      const requestId = req.rows[0]?.id;
+      if (!requestId) throw new DomainError("DATA_INCOMPLETE", "Батлах хүсэлт үүсээгүй.");
+      await c.query(
+        `INSERT INTO approval_steps
+           (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
+         VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
+        [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
+      );
+
+      // Rollup: worst of remaining assignees on the task.
+      const rollup = await c.query(
+        "SELECT array_agg(status::text) AS statuses FROM task_assignees WHERE tenant_id = $1 AND task_id = $2 AND id <> $3",
+        [tenantId, curRow.task_id, newAssigneeId],
+      );
+      const statuses = (rollup.rows[0]?.statuses ?? []) as string[];
+      const worst = statuses.includes("BLOCKED") ? "BLOCKED"
+        : statuses.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED"
+        : statuses.includes("IN_REVIEW") ? "IN_REVIEW"
+        : statuses.includes("PENDING_APPROVAL") ? "PENDING_APPROVAL"
+        : statuses.includes("IN_PROGRESS") ? "IN_PROGRESS"
+        : statuses.length > 0 && statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
+        : "APPROVED";
+      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE id = $1", [curRow.task_id, worst]);
+
+      return {
+        data: {
+          old_assignee_id: assigneeId,
+          new_assignee_id: newAssigneeId,
+          to_membership_id: input.to_membership_id,
+          remaining_hours: input.remaining_hours,
+          approval_request_id: requestId,
+          task_status: worst,
+        },
+      };
     });
   }
 }

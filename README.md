@@ -41,6 +41,8 @@
 - [ШМТК-ийн ажлын хяналтын системийн нэгдсэн шаардлага](docs/01-product/prd.md)
 - [Ажлыг батлах дараалал](docs/02-domain/approval-policy-engine.md)
 - [ШМТК-ийн бүтэц ба ажил хүлээлцэх](docs/02-domain/governance-and-org-model.md)
+- [ШМТК-ийн удирдлагын бүтэц](docs/06-templates/shmtk-organization-structure.md)
+- [ШМТК-ийн багш нарын лавлах](docs/06-templates/shmtk-teacher-directory.md)
 - [Хурал, хамтын ажиллагаа](docs/02-domain/school-activities-and-collaboration.md)
 - [Багш, ажилтны ачааллын тооцоо](docs/02-domain/workload-calculation-engine.md)
 - [ШМТК-ийн дотоод API](docs/03-architecture/api-specification.md)

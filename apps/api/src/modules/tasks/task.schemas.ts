@@ -40,6 +40,11 @@ export const updateTaskSchema = z.object({
 });
 export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
 
+export const checklistToggleSchema = z.object({
+  is_done: z.boolean(),
+});
+export type ChecklistToggleInput = z.infer<typeof checklistToggleSchema>;
+
 export const timeLogSchema = z.object({
   work_date: z.string().date(),
   hours: z.number().positive().max(24),

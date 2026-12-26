@@ -5,7 +5,8 @@ import { ZodValidationPipe } from "../../common/validation.pipe.js";
 import { IdempotencyInterceptor } from "../../common/idempotency.interceptor.js";
 import { UseInterceptors } from "@nestjs/common";
 import { TasksService } from "./tasks.service.js";
-import { createTaskSchema, updateTaskSchema, timeLogSchema, progressSchema, reviewSchema } from "./task.schemas.js";
+import { createTaskSchema, updateTaskSchema, checklistToggleSchema, timeLogSchema, progressSchema, reviewSchema } from "./task.schemas.js";
+import { handoverSchema } from "./handover.schemas.js";
 
 // Tasks endpoints per api-specification.md §2.5. SR-14 enforced in service.
 @Controller("tasks")
@@ -75,6 +76,28 @@ export class TasksController {
     @Body(new ZodValidationPipe(progressSchema)) body: unknown,
   ) {
     return this.tasks.updateProgress(req.user.tenantId, req.user.membershipId, assigneeId, body as never);
+  }
+
+  @Patch(":id/checklists/:itemId")
+  @RequirePermissions("task:update_progress", "task:create")
+  toggleChecklist(
+    @Req() req: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Param("itemId") itemId: string,
+    @Body(new ZodValidationPipe(checklistToggleSchema)) body: unknown,
+  ) {
+    return this.tasks.toggleChecklist(req.user.tenantId, req.user.membershipId, id, itemId, body as never);
+  }
+
+  @Post("assignees/:assigneeId/handover")
+  @RequirePermissions("task:create", "task:update_progress")
+  @UseInterceptors(IdempotencyInterceptor)
+  handover(
+    @Req() req: AuthenticatedRequest,
+    @Param("assigneeId") assigneeId: string,
+    @Body(new ZodValidationPipe(handoverSchema)) body: unknown,
+  ) {
+    return this.tasks.handover(req.user.tenantId, req.user.membershipId, assigneeId, body as never);
   }
 
   @Post("assignees/:assigneeId/review")

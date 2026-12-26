@@ -41,9 +41,12 @@
 
 ## 3. Хяналт, тайлан S06–S08
 
-- [ ] 3.1 Хяналт: checklists, хүлээн авах, буцаах (S06)
-- [ ] 3.2 Тайлан: сар/улирал, original_due_at түүх (S07) — 2 тест нэмэх
-- [ ] 3.3 Шилжүүлэг: handover, үлдэгдэл, эрх хаах (S08)
+- [x] 3.1 Хяналт: checklists, хүлээн авах, буцаах (S06)
+  - Батлах: S06 явц 100% + checklist дутуу үед хаагдахгүй — БАТЛАГДСАН 2026-12-26: PATCH /tasks/:id/checklists/:itemId (is_done toggle, done_by/done_at), IN_REVIEW → APPROVE_COMPLETION → COMPLETED, checklist буцаагаад → POLICY_BLOCKED, REQUEST_CHANGES reason-тэй → CHANGES_REQUESTED
+- [x] 3.2 Тайлан: сар/улирал, original_due_at түүх (S07) — 2 тест нэмэх
+  - Батлах: S07 анхны/шинэ хугацаа тусдаа — БАТЛАГДСАН 2026-12-26: GET /reports/performance (from, to, membership_id, unit_id), summary (total/on_time_pct/overdue_open/changes_requested/planned/approved/pending hours) + per-task original vs current due + due_changed flag. Тест: 7 assignment, TSK-0002/0003/0001 due_changed:true, validation from<to
+- [x] 3.3 Шилжүүлэг: handover, үлдэгдэл, эрх хаах (S08)
+  - Батлах: S08 10ц-аас 6 хийсэн → 4ц шилжинэ — БАТЛАГДСАН 2026-12-26: POST /tasks/assignees/:id/handover (Idempotency-Key), өөрөө өөртөө VALIDATION_ERROR, хуучин мөр CANCELLED+transferred_at+6h үлдэнэ, шинэ мөр PENDING_APPROVAL 4h, шинэ approval_request PENDING, үлдэгдэл хэтрэлт VALIDATION_ERROR
 
 ## 4. Туршилт, нэвтрүүлэх
 
