@@ -73,6 +73,52 @@ export class WorkloadCalculatorService {
     return { ...DEFAULT_CONFIG, ...cfg };
   }
 
+  // Net weekly capacity: contract hours minus base duties and approved leaves
+  // overlapping the week (workload-calculation-engine.md §5 step 1, §8 leave/duty rules).
+  private async netCapacity(
+    tenantId: string,
+    membershipId: string,
+    tx: QueryableClient,
+    weekStart: string,
+  ): Promise<number> {
+    const profileRes = await tx.query<{ weekly_contract_hours: string }>(
+      "SELECT weekly_contract_hours::text AS weekly_contract_hours FROM employee_work_profiles WHERE tenant_id = $1 AND membership_id = $2",
+      [tenantId, membershipId],
+    );
+    const contract = profileRes.rows[0] ? Number(profileRes.rows[0].weekly_contract_hours) : 40.0;
+    const weekEnd = new Date(`${weekStart}T00:00:00.000Z`);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
+
+    const dutiesRes = await tx.query<{ hours_per_week: string; effective_from: string; effective_to: string | null }>(
+      `SELECT hours_per_week::text AS hours_per_week, effective_from::text AS effective_from, effective_to::text AS effective_to
+         FROM employee_base_duties
+        WHERE tenant_id = $1 AND membership_id = $2
+          AND effective_from < $3::date AND COALESCE(effective_to, 'infinity'::date) >= $4::date`,
+      [tenantId, membershipId, weekEnd.toISOString().slice(0, 10), weekStart],
+    );
+    let capacity = contract;
+    for (const d of dutiesRes.rows) capacity -= Number(d.hours_per_week);
+
+    const leavesRes = await tx.query<{ hours_per_day: string | null; start_date: string; end_date: string }>(
+      `SELECT hours_per_day::text AS hours_per_day, start_date::text AS start_date, end_date::text AS end_date
+         FROM employee_leaves
+        WHERE tenant_id = $1 AND membership_id = $2 AND status = 'APPROVED'
+          AND start_date < $3::date AND end_date >= $4::date`,
+      [tenantId, membershipId, weekEnd.toISOString().slice(0, 10), weekStart],
+    );
+    for (const l of leavesRes.rows) {
+      const perDay = l.hours_per_day !== null ? Number(l.hours_per_day) : 8.0;
+      const from = new Date(`${l.start_date}T00:00:00.000Z`);
+      const to = new Date(`${l.end_date}T00:00:00.000Z`);
+      to.setUTCDate(to.getUTCDate() + 1);
+      const overlapStart = Math.max(from.getTime(), new Date(`${weekStart}T00:00:00.000Z`).getTime());
+      const overlapEnd = Math.min(to.getTime(), weekEnd.getTime());
+      const days = Math.max(0, Math.floor((overlapEnd - overlapStart) / 86_400_000));
+      capacity -= days * perDay;
+    }
+    return Math.max(0, capacity);
+  }
+
   // Fresh peak-week calculation for one membership across Active+Reserved+Proposed layers.
   async computeSnapshot(
     tenantId: string,
@@ -103,9 +149,27 @@ export class WorkloadCalculatorService {
     const today = new Date();
     const weeks = new Map<
       string,
-      { capacity: number; activeWeighted: number; reservedWeighted: number; activeCount: number; reservedCount: number }
+      {
+        capacity: number;
+        activeWeighted: number;
+        reservedWeighted: number;
+        proposedWeighted: number;
+        activeCount: number;
+        reservedCount: number;
+        proposedCount: number;
+      }
     >();
-    const contract = cfg.default_weekly_hours;
+
+    const capacityFor = async (weekStart: string): Promise<number> => {
+      const cached = weeks.get(weekStart);
+      if (cached) return cached.capacity;
+      const c = await this.netCapacity(tenantId, membershipId, tx, weekStart);
+      weeks.set(weekStart, {
+        capacity: c, activeWeighted: 0, reservedWeighted: 0, proposedWeighted: 0,
+        activeCount: 0, reservedCount: 0, proposedCount: 0,
+      });
+      return c;
+    };
 
     for (const row of activeRes.rows) {
       const estimated = row.allocated_hours !== null ? Number(row.allocated_hours) : cfg.unestimated_default_hours;
@@ -118,16 +182,13 @@ export class WorkloadCalculatorService {
       const due = new Date(row.effective_due_at);
       const weight = cfg.priority_weights[row.effective_priority] ?? 1.0;
       const overdueMul = due < today ? cfg.overdue_multiplier : 1.0;
+      // IN_REVIEW tasks count at 0.2x weight (workload-calculation-engine.md §4 Active layer)
+      const reviewMul = row.status === "IN_REVIEW" ? 0.2 : 1.0;
 
       const weekStart = isoWeekMonday(due);
-      const w = weeks.get(weekStart) ?? {
-        capacity: contract,
-        activeWeighted: 0,
-        reservedWeighted: 0,
-        activeCount: 0,
-        reservedCount: 0,
-      };
-      const contribution = remaining * weight * overdueMul;
+      await capacityFor(weekStart);
+      const w = weeks.get(weekStart)!;
+      const contribution = remaining * weight * overdueMul * reviewMul;
       if (isReserved) {
         w.reservedWeighted += contribution;
         w.reservedCount += 1;
@@ -140,15 +201,10 @@ export class WorkloadCalculatorService {
 
     if (proposed && proposed.hours > 0) {
       const weekStart = isoWeekMonday(proposed.dueAt);
-      const w = weeks.get(weekStart) ?? {
-        capacity: contract,
-        activeWeighted: 0,
-        reservedWeighted: 0,
-        activeCount: 0,
-        reservedCount: 0,
-      };
-      w.reservedWeighted += proposed.hours * (cfg.priority_weights[proposed.priority] ?? 1.0);
-      weeks.set(weekStart, w);
+      await capacityFor(weekStart);
+      const w = weeks.get(weekStart)!;
+      w.proposedWeighted += proposed.hours * (cfg.priority_weights[proposed.priority] ?? 1.0);
+      w.proposedCount += 1;
     }
 
     const series: WeeklySeries[] = [];
@@ -156,12 +212,21 @@ export class WorkloadCalculatorService {
     let peakWeek: string | null = null;
     for (const weekStart of [...weeks.keys()].sort()) {
       const w = weeks.get(weekStart)!;
+      // Count index covers ALL layers: active + reserved + proposed (doc §6: 3/8 → 4/8 → 5/8)
+      const countIdxAll = Math.min(
+        cfg.task_count_cap * 100,
+        ((w.activeCount + w.reservedCount + w.proposedCount) / cfg.max_concurrent_tasks) * 100,
+      );
+      const countIdxActive = Math.min(cfg.task_count_cap * 100, (w.activeCount / cfg.max_concurrent_tasks) * 100);
+      const countIdxReserved = Math.min(cfg.task_count_cap * 100, (w.reservedCount / cfg.max_concurrent_tasks) * 100);
       const uHrs = w.capacity > 0 ? (w.activeWeighted / w.capacity) * 100 : null;
-      const countIdx = Math.min(cfg.task_count_cap * 100, (w.activeCount / cfg.max_concurrent_tasks) * 100);
-      const activePct = w.capacity > 0 ? cfg.hours_weight_alpha * (uHrs ?? 0) + (1 - cfg.hours_weight_alpha) * countIdx : null;
-      const reservedPct = w.capacity > 0 ? cfg.hours_weight_alpha * (w.reservedWeighted / w.capacity) * 100 : null;
-      const totalWeighted = w.activeWeighted + w.reservedWeighted;
-      const projectedPct = w.capacity > 0 ? cfg.hours_weight_alpha * (totalWeighted / w.capacity) * 100 + (1 - cfg.hours_weight_alpha) * countIdx : null;
+      const activePct = w.capacity > 0 ? cfg.hours_weight_alpha * (uHrs ?? 0) + (1 - cfg.hours_weight_alpha) * countIdxActive : null;
+      // reserved_pct: reserved layer only (doc: "+18.1%" = D 4h pending); proposed shown separately
+      const reservedPct = w.capacity > 0
+        ? cfg.hours_weight_alpha * (w.reservedWeighted / w.capacity) * 100 + (1 - cfg.hours_weight_alpha) * countIdxReserved
+        : null;
+      const totalWeighted = w.activeWeighted + w.reservedWeighted + w.proposedWeighted;
+      const projectedPct = w.capacity > 0 ? cfg.hours_weight_alpha * (totalWeighted / w.capacity) * 100 + (1 - cfg.hours_weight_alpha) * countIdxAll : null;
       let status: WeeklySeries["status"] = "OK";
       if (w.capacity <= 0) {
         status = totalWeighted > 0 ? "NO_CAPACITY_OVERLOADED" : "NO_CAPACITY_IDLE";

@@ -31,13 +31,13 @@
 ## 2. Ажил, батлах урсгал S03–S05
 
 - [x] 2.1 Tasks модуль backend: үүсгэх (targets, original_due_at), submit -> approval_request, SR-14 concealment
-  - Батлах: PENDING үед assignee 0 мэдэгдэл, GET /tasks/:id 404 — БАТЛАГДСАН: create->PENDING->inbox->APPROVE->assignee, assigned_to_me SR-14 тэнцсэн
-- [ ] 2.2 Approvals модуль backend: inbox, decide (advisory lock), COUNTER_PROPOSE, DIRECTIVE actions
-  - Батлах: зэрэг 2 шийдвэр нэг нь 409; DIRECTIVE-д REJECT 422
-- [ ] 2.3 Workload модуль backend: calculator (C, r_t, bands), preview API, visibility modes
-  - Батлах: Доржийн жишээ 64.3/82.4/109.0 ±0.1
-- [ ] 2.4 Web: Миний ажил + Ажил өгөх + Батлах дэлгэц
-  - Батлах: ажил өгөх үед preview 109% харагдаж, батлахад reason шаардана
+  - Батлах: PENDING үед assignee 0 мэдэгдэл, GET /tasks/:id 404 — БАТЛАГДСАН: create->PENDING->inbox->APPROVE->assignee, assigned_to_me SR-14 тэнцсэн. 2026-12-26 дутуу зүйлс нэмэгдэв: POST /tasks/:id/submit (DRAFT->SUBMIT, Idempotency-Key replay: ижил хариу, өөр payload 409), PATCH /tasks/:id (updateTaskSchema), workload_snapshot_on_submit одоо computeSnapshot-ийн үр дүн (TSK-0007: peak 125.875% бичигдсэн), IdempotencyInterceptor decide/respond-counter-д холбогдов (2 удаа илгээхэд 1 action)
+- [x] 2.2 Approvals модуль backend: inbox, decide (advisory lock), COUNTER_PROPOSE, DIRECTIVE actions
+  - Батлах: зэрэг 2 шийдвэр нэг нь 409; DIRECTIVE-д REJECT 422 — БАТЛАГДСАН 2026-12-26: зэрэг 2 ACKNOWLEDGE_DISPATCH → нэг APPROVED, нэг 409 VERSION_CONFLICT; DIRECTIVE REJECT → 422 DIRECTIVE_CANNOT_BE_REJECTED
+- [x] 2.3 Workload модуль backend: calculator (C, r_t, bands), preview API, visibility modes
+  - Батлах: Доржийн жишээ 64.3/82.4/109.0 ±0.1 — БАТЛАГДСАН 2026-12-26: act 64.31 / act+res 82.44 / proj 109.00. Calculator-д netCapacity (employee_work_profiles.weekly_contract_hours − employee_base_duties − employee_leaves), IN_REVIEW 0.2x жин, count index бүх давхарга (active+reserved+proposed), reserved_pct тусдаа (proposed-оос салгасан) нэмэгдсэн. Preview Zod validation (uuid, positive hours, ISO datetime, priority enum), 401 guards тэнцсэн
+- [x] 2.4 Web: Миний ажил + Ажил өгөх + Батлах дэлгэц
+  - Батлах: ажил өгөх үед preview 109% харагдаж, батлахад reason шаардана — БАТЛАГДСАН 2026-12-26: /workload (миний ачаалал хүснэгт + band), /tasks/new (preview 109.0% OVERLOADED харагдав, TSK-2026-0005 үүсэв), /approvals (ТУШААЛ/ХҮСЭЛТ шошго, reason-гүй approve → OVERLOAD_REASON_REQUIRED 422, зөв reason → APPROVED). api.ts token sessionStorage-д хадгална (reload дээр guard ажиллана). Decide үед шийдэгдэж буй task-ийн ачааллыг Proposed давхаргаар тооцох болсон (SR-14-ийн учир assignee мөргүй)
 
 ## 3. Хяналт, тайлан S06–S08
 

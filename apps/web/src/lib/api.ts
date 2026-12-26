@@ -1,10 +1,20 @@
 // API client: fetch wrapper with JWT access token + refresh cookie handling.
 const BASE = "/api/v1";
+const TOKEN_KEY = "eduflow_access_token";
 
 let accessToken: string | null = null;
 
+// Full page navigations lose the in-memory token; persist it so guards survive reloads.
+if (typeof window !== "undefined") {
+  accessToken = window.sessionStorage.getItem(TOKEN_KEY);
+}
+
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  if (typeof window !== "undefined") {
+    if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+    else window.sessionStorage.removeItem(TOKEN_KEY);
+  }
 }
 
 export function getAccessToken(): string | null {

@@ -31,6 +31,15 @@ export const createTaskSchema = z.object({
 });
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;
 
+export const updateTaskSchema = z.object({
+  title: z.string().min(1).max(250).nullish(),
+  description: z.string().max(10000).nullish(),
+  estimated_hours: z.number().positive().max(999).nullish(),
+  due_at: z.string().datetime().nullish(),
+  checklists: z.array(z.object({ title: z.string().min(1).max(250) })).default([]),
+});
+export type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
 export const timeLogSchema = z.object({
   work_date: z.string().date(),
   hours: z.number().positive().max(24),

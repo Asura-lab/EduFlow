@@ -307,21 +307,41 @@ export class ApprovalsService {
     }
     await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lockMembershipId]);
 
-    // 6. Fresh workload calc AFTER the lock (no stale snapshot decisions)
+    // 6. Fresh workload calc AFTER the lock (no stale snapshot decisions).
+    // The task under decision is NOT yet in task_assignees (SR-14), so its load must be
+    // injected as the Proposed layer: COUNTER_PROPOSE uses the counter values, APPROVE /
+    // ACKNOWLEDGE_DISPATCH use the request's target task values.
     const cp = "counter_proposal" in input ? input.counter_proposal : undefined;
-    const proposedHours = cp?.proposed_hours ?? null;
-    const snapshot = await this.workloadCalculator.computeSnapshot(
-      tenantId,
-      lockMembershipId,
-      tx,
-      proposedHours !== null && input.action_type === "COUNTER_PROPOSE"
-        ? {
-            hours: proposedHours,
-            dueAt: cp?.proposed_due_at ? new Date(cp.proposed_due_at) : new Date(),
-            priority: cp?.proposed_priority ?? "MEDIUM",
-          }
-        : null,
-    );
+    let proposed: { hours: number; dueAt: Date; priority: string } | null = null;
+    if (input.action_type === "COUNTER_PROPOSE" && cp?.proposed_hours) {
+      proposed = {
+        hours: cp.proposed_hours,
+        dueAt: cp.proposed_due_at ? new Date(cp.proposed_due_at) : new Date(),
+        priority: cp.proposed_priority ?? "MEDIUM",
+      };
+    } else if (input.action_type === "APPROVE" || input.action_type === "ACKNOWLEDGE_DISPATCH") {
+      if (step.task_target_id) {
+        const targetRes = await tx.query<{
+          requested_hours: string | null;
+          effective_due_at: Date;
+          effective_priority: string;
+          target_membership_id: string | null;
+        }>(
+          `SELECT requested_hours, effective_due_at, effective_priority::text AS effective_priority, target_membership_id
+             FROM task_targets WHERE tenant_id = $1 AND id = $2`,
+          [tenantId, step.task_target_id],
+        );
+        const t = targetRes.rows[0];
+        if (t && t.target_membership_id === lockMembershipId) {
+          proposed = {
+            hours: t.requested_hours !== null ? Number(t.requested_hours) : 0,
+            dueAt: new Date(t.effective_due_at),
+            priority: t.effective_priority,
+          };
+        }
+      }
+    }
+    const snapshot = await this.workloadCalculator.computeSnapshot(tenantId, lockMembershipId, tx, proposed);
 
     // 7. Overload guard: projected >= 100% requires a >=15 char reason (422 OVERLOAD_REASON_REQUIRED)
     if (

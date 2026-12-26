@@ -1,9 +1,11 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Inject, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { JwtGuard, AuthenticatedRequest } from "../identity/jwt.guard.js";
 import { RequirePermissions } from "../identity/roles.decorator.js";
 import { ZodValidationPipe } from "../../common/validation.pipe.js";
+import { IdempotencyInterceptor } from "../../common/idempotency.interceptor.js";
+import { UseInterceptors } from "@nestjs/common";
 import { TasksService } from "./tasks.service.js";
-import { createTaskSchema, timeLogSchema, progressSchema, reviewSchema } from "./task.schemas.js";
+import { createTaskSchema, updateTaskSchema, timeLogSchema, progressSchema, reviewSchema } from "./task.schemas.js";
 
 // Tasks endpoints per api-specification.md §2.5. SR-14 enforced in service.
 @Controller("tasks")
@@ -24,6 +26,23 @@ export class TasksController {
     @Body(new ZodValidationPipe(createTaskSchema)) body: unknown,
   ) {
     return this.tasks.create(req.user.tenantId, req.user.membershipId, body as never);
+  }
+
+  @Patch(":id")
+  @RequirePermissions("task:create")
+  update(
+    @Req() req: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(updateTaskSchema)) body: unknown,
+  ) {
+    return this.tasks.update(req.user.tenantId, req.user.membershipId, id, body as never);
+  }
+
+  @Post(":id/submit")
+  @RequirePermissions("task:create")
+  @UseInterceptors(IdempotencyInterceptor)
+  submit(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.tasks.submitTask(req.user.tenantId, req.user.membershipId, id);
   }
 
   @Get(":id")

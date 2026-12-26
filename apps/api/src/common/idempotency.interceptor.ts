@@ -5,13 +5,11 @@ import {
   Injectable,
   NestInterceptor,
 } from "@nestjs/common";
-import { HttpAdapterHost } from "@nestjs/core";
 import { DomainError } from "@eduflow/shared";
 import { createHash } from "node:crypto";
 import { Observable, tap } from "rxjs";
 import { Pool } from "pg";
 import { PG_POOL } from "./pg-pool.token.js";
-import { TenantContextService } from "./tenant-context.service.js";
 
 const IDEMPOTENCY_TTL_DAYS = 24;
 
@@ -24,8 +22,6 @@ interface StoredResponse {
 export class IdempotencyInterceptor implements NestInterceptor {
   constructor(
     @Inject(PG_POOL) private readonly pool: Pool,
-    private readonly tenantContext: TenantContextService,
-    private readonly adapterHost: HttpAdapterHost,
   ) {}
 
   async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
@@ -38,7 +34,11 @@ export class IdempotencyInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    const { tenantId, membershipId } = this.tenantContext.require();
+    // Auth guard has already run: JWT payload carries tenant/membership.
+    const user = (request as { user?: { tenantId?: string; membershipId?: string } }).user;
+    if (!user?.tenantId || !user?.membershipId) return next.handle();
+    const tenantId = user.tenantId;
+    const membershipId = user.membershipId;
     const requestHash = createHash("sha256")
       .update(JSON.stringify({ url: request.url, body: request.body }))
       .digest("hex");
@@ -55,7 +55,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
       }
       const stored = existing.response_body as StoredResponse;
       const response = context.switchToHttp().getResponse();
-      this.adapterHost.httpAdapter.reply(response, stored.body, stored.status);
+      response.status(stored.status).send(stored.body);
       return new Observable<never>(() => {
         // Response already replayed; subscribe must not re-run the handler.
         return () => {};

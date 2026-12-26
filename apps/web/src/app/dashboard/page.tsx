@@ -42,6 +42,17 @@ export default function DashboardPage() {
         </button>
       </header>
       <div className="p-6">
+        <div className="flex gap-3 mb-6">
+          <a href="/tasks/new" className="bg-blue-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-blue-700">
+            + Даалгавар өгөх
+          </a>
+          <a href="/approvals" className="bg-white border border-slate-300 rounded px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            Батлах хүсэлтүүд
+          </a>
+          <a href="/workload" className="bg-white border border-slate-300 rounded px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            Миний ачаалал
+          </a>
+        </div>
         <h2 className="text-lg font-semibold text-slate-800 mb-3">Байгууллагын бүтэц</h2>
         {error && <p className="text-red-600 text-sm">{error}</p>}
         <ul className="space-y-2">

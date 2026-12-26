@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Inject, Param, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Inject, Param, Post, Req, UseGuards, UseInterceptors } from "@nestjs/common";
 import { JwtGuard, type AuthenticatedRequest } from "../identity/jwt.guard.js";
 import { RequirePermissions } from "../identity/roles.decorator.js";
 import { ZodValidationPipe } from "../../common/validation.pipe.js";
+import { IdempotencyInterceptor } from "../../common/idempotency.interceptor.js";
 import { ApprovalsService } from "./approvals.service.js";
 import { decideActionSchema, respondCounterSchema, type DecideActionInput, type RespondCounterInput } from "./approval.schemas.js";
 
@@ -24,6 +25,7 @@ export class ApprovalsController {
 
   @Post("steps/:stepId/actions")
   @RequirePermissions("approval:decide")
+  @UseInterceptors(IdempotencyInterceptor)
   decide(
     @Req() req: AuthenticatedRequest,
     @Param("stepId") stepId: string,
@@ -34,6 +36,7 @@ export class ApprovalsController {
 
   @Post("requests/:id/respond-counter")
   @RequirePermissions("approval:decide")
+  @UseInterceptors(IdempotencyInterceptor)
   respondCounter(
     @Req() req: AuthenticatedRequest,
     @Param("id") id: string,

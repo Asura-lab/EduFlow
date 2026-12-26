@@ -2,7 +2,8 @@ import { Inject, Injectable } from "@nestjs/common";
 import { DomainError } from "@eduflow/shared";
 import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
-import type { CreateTaskInput, TimeLogInput, ProgressInput, ReviewInput } from "./task.schemas.js";
+import { WorkloadCalculatorService } from "../approvals/workload-calculator.service.js";
+import type { CreateTaskInput, TimeLogInput, ProgressInput, ReviewInput, UpdateTaskInput } from "./task.schemas.js";
 
 // Tasks module (S03-S06): create, submit -> approval gate, SR-14 concealment,
 // time logs, progress, review. Status rollup: worst assignee -> target -> task.
@@ -11,6 +12,7 @@ export class TasksService {
   constructor(
     @Inject(DB_POOL) private readonly pool: DBPool,
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
+    @Inject(WorkloadCalculatorService) private readonly workloadCalculator: WorkloadCalculatorService,
   ) {}
 
   async create(tenantId: string, requesterMembershipId: string, input: CreateTaskInput) {
@@ -79,13 +81,23 @@ export class TasksService {
         )).rows[0]?.active_version_id;
         if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
 
+        // Snapshot at submit: target member's current workload (api-spec §2.5 submit).
+        const targetRes = await c.query<{ target_membership_id: string | null }>(
+          "SELECT target_membership_id FROM task_targets WHERE tenant_id = $1 AND task_id = $2 LIMIT 1",
+          [tenantId, task.id],
+        );
+        const targetMembershipId = targetRes.rows[0]?.target_membership_id;
+        const snapshot = targetMembershipId
+          ? await this.workloadCalculator.computeSnapshot(tenantId, targetMembershipId, c, null)
+          : null;
+
         const req = await c.query(
           `INSERT INTO approval_requests
              (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
               status, submitted_by, workload_snapshot_on_submit)
-           SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, '{}'::jsonb
+           SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, $4::jsonb
              FROM task_targets tt WHERE tt.task_id = $1 LIMIT 1 RETURNING id`,
-          [task.id, policyVersion, requesterMembershipId],
+          [task.id, policyVersion, requesterMembershipId, JSON.stringify(snapshot ?? {})],
         );
         const requestId = req.rows[0].id;
         await c.query(
@@ -97,6 +109,100 @@ export class TasksService {
       }
 
       return task;
+    });
+  }
+
+  // DRAFT -> SUBMIT (api-spec §2.5 POST /tasks/:id/submit, Idempotency-Key).
+  async submitTask(tenantId: string, requesterMembershipId: string, taskId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query(
+        "SELECT id, status::text AS status, requester_membership_id FROM tasks WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenantId, taskId],
+      );
+      const task = rows[0];
+      if (!task) throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+      if (task.requester_membership_id !== requesterMembershipId) {
+        throw new DomainError("FORBIDDEN", "Зөвхөн захиалагч ноорогоо илгээнэ.");
+      }
+      if (task.status !== "DRAFT") {
+        throw new DomainError("INVALID_STATE_TRANSITION", "Зөвхөн ноорог даалгавар илгээнэ.", { status: task.status });
+      }
+
+      const manager = await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+      const policyVersion = (await c.query(
+        "SELECT active_version_id FROM approval_policies WHERE tenant_id = $1 AND is_default = true LIMIT 1",
+        [tenantId],
+      )).rows[0]?.active_version_id;
+      if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
+
+      const targetRes = await c.query<{ target_membership_id: string | null }>(
+        "SELECT target_membership_id FROM task_targets WHERE tenant_id = $1 AND task_id = $2 LIMIT 1",
+        [tenantId, taskId],
+      );
+      const targetMembershipId = targetRes.rows[0]?.target_membership_id;
+      const snapshot = targetMembershipId
+        ? await this.workloadCalculator.computeSnapshot(tenantId, targetMembershipId, c, null)
+        : null;
+
+      await c.query(
+        "UPDATE tasks SET status = 'PENDING_APPROVAL', version = version + 1 WHERE tenant_id = $1 AND id = $2",
+        [tenantId, taskId],
+      );
+      await c.query(
+        "UPDATE task_targets SET status = 'PENDING_APPROVAL', version = version + 1 WHERE tenant_id = $1 AND task_id = $2",
+        [tenantId, taskId],
+      );
+      const req = await c.query(
+        `INSERT INTO approval_requests
+           (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
+            status, submitted_by, workload_snapshot_on_submit)
+         SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, $4::jsonb
+           FROM task_targets tt WHERE tt.task_id = $1 LIMIT 1 RETURNING id`,
+        [taskId, policyVersion, requesterMembershipId, JSON.stringify(snapshot ?? {})],
+      );
+      const requestId = req.rows[0].id;
+      await c.query(
+        `INSERT INTO approval_steps
+           (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
+         VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
+        [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
+      );
+      return { id: taskId, status: "PENDING_APPROVAL", approval_request_id: requestId };
+    });
+  }
+
+  // PATCH /tasks/:id (api-spec §2.5): title/description/checklists; due/hours re-check policy later.
+  async update(tenantId: string, membershipId: string, taskId: string, input: UpdateTaskInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query(
+        "SELECT id, requester_membership_id, status::text AS status, version FROM tasks WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenantId, taskId],
+      );
+      const task = rows[0];
+      if (!task) throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+      if (task.requester_membership_id !== membershipId) {
+        throw new DomainError("FORBIDDEN", "Зөвхөн захиалагч засана.");
+      }
+      if (!["DRAFT", "PENDING_APPROVAL", "APPROVED", "IN_PROGRESS", "BLOCKED", "CHANGES_REQUESTED"].includes(task.status)) {
+        throw new DomainError("INVALID_STATE_TRANSITION", "Энэ төлөвт засах боломжгүй.", { status: task.status });
+      }
+      await c.query(
+        `UPDATE tasks SET
+            title = COALESCE($3, title),
+            description = COALESCE($4, description),
+            estimated_hours = COALESCE($5, estimated_hours),
+            due_at = COALESCE($6, due_at),
+            version = version + 1
+          WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, taskId, input.title ?? null, input.description ?? null, input.estimated_hours ?? null, input.due_at ?? null],
+      );
+      for (const item of input.checklists ?? []) {
+        await c.query(
+          "INSERT INTO task_checklists (id, tenant_id, task_id, title) VALUES (gen_random_uuid(), $1, $2, $3)",
+          [tenantId, taskId, item.title],
+        );
+      }
+      return { id: taskId, updated: true };
     });
   }
 

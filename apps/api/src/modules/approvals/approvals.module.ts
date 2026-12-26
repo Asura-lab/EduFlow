@@ -11,6 +11,6 @@ import { WorkloadCalculatorService } from "./workload-calculator.service.js";
   imports: [DatabaseModule, IdentityModule, CommonModule],
   controllers: [ApprovalsController],
   providers: [ApprovalsService, PolicyEvaluatorService, WorkloadCalculatorService],
-  exports: [ApprovalsService, PolicyEvaluatorService],
+  exports: [ApprovalsService, PolicyEvaluatorService, WorkloadCalculatorService],
 })
 export class ApprovalsModule {}
