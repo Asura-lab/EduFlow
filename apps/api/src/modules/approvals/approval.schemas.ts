@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { TASK_PRIORITIES } from "@eduflow/shared";
 
+// ORG_UNIT/WORKING_GROUP target distribution on approve (api-spec §2.6).
+// SELECT_MEMBERS: explicit member hours; ALL_MEMBERS: even split; others Phase 2.
+export const distributionSchema = z.object({
+  mode: z.enum(["SELECT_MEMBERS", "ALL_MEMBERS", "LEADER_SELF", "FORWARD_TO_SUBUNIT"]),
+  members: z
+    .array(z.object({ membership_id: z.string().uuid(), hours: z.number().positive() }))
+    .nullish(),
+  sub_unit_id: z.string().uuid().nullish(),
+});
+export type DistributionInput = z.infer<typeof distributionSchema>;
+
 // REQUEST flow: manager can approve, reject, delegate, or counter-propose (api-spec §2.6)
 export const requestActionSchema = z.object({
   action_type: z.enum(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"]),
@@ -25,7 +36,27 @@ export const directiveActionSchema = z.object({
   reason: z.string().max(4000).nullish(),
 });
 
-export const decideActionSchema = z.union([requestActionSchema, directiveActionSchema]);
+export const decideActionSchema = z
+  .object({
+    action_type: z.enum(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE", "ACKNOWLEDGE_DISPATCH", "REQUEST_ADJUSTMENT"]),
+    version: z.number().int().positive(),
+    delegate_to_membership_id: z.string().uuid().nullish(),
+    reason: z.string().max(4000).nullish(),
+    counter_proposal: z
+      .object({
+        proposed_due_at: z.string().datetime().nullish(),
+        proposed_hours: z.number().positive().nullish(),
+        proposed_priority: z.enum(TASK_PRIORITIES).nullish(),
+        rationale: z.string().min(1).max(4000),
+      })
+      .nullish(),
+    distribution: distributionSchema.nullish(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.action_type === "COUNTER_PROPOSE" && !v.counter_proposal) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["counter_proposal"], message: "required" });
+    }
+  });
 export type DecideActionInput = z.infer<typeof decideActionSchema>;
 
 export const respondCounterSchema = z.object({

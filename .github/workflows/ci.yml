@@ -87,3 +87,59 @@ jobs:
         env:
           DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
         run: node scripts/rls-check.mjs
+
+  e2e-matrix:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: eduflow
+          POSTGRES_PASSWORD: eduflow_test
+          POSTGRES_DB: eduflow
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U eduflow"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Migrate + seed + e2e users
+        env:
+          DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
+          E2E_TEST_PASSWORD: e2e-local-only-password
+        run: |
+          node scripts/migrate.mjs
+          node scripts/seed.mjs
+          node scripts/seed-e2e.mjs
+      - name: Start API
+        env:
+          DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
+          JWT_SECRET: ci-only-secret-not-used-in-prod
+          APP_PORT: 3000
+        run: |
+          pnpm --filter @eduflow/api exec tsx src/main.ts &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/api/v1/health && break
+            sleep 1
+          done
+      - name: Run E2E matrix (S01-S10, TC-WRK/TC-TGT, DEV01-08)
+        env:
+          DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
+          E2E_TEST_PASSWORD: e2e-local-only-password
+        run: node scripts/e2e/matrix.mjs --report e2e-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: e2e-report.json

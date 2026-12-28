@@ -56,10 +56,10 @@ export class JwtGuard implements CanActivate {
 
     if (required && required.length > 0) {
       const perms = await this.permissions.getPermissions(payload.tenantId, payload.membershipId);
-      for (const p of required) {
-        if (!perms.includes(p)) {
-          throw new DomainError("FORBIDDEN", "Эрх хүрэлцэхгүй.", { permission: p });
-        }
+      // Any-of semantics (spec `task:read_*` style): at least one listed permission grants access.
+      const hasAny = required.some((p) => perms.includes(p));
+      if (!hasAny) {
+        throw new DomainError("FORBIDDEN", "Эрх хүрэлцэхгүй.", { permission: required[0] });
       }
     }
     return true;

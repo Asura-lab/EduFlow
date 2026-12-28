@@ -3,7 +3,7 @@ import { DomainError } from "@eduflow/shared";
 import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
 import { type QueryableClient } from "../../platform/db/transaction.js";
-import type { CreateUnitInput, MoveUnitInput, CreatePositionInput, AssignPositionInput, ReportingLineInput } from "./org.schemas.js";
+import type { CreateUnitInput, MoveUnitInput, CreatePositionInput, AssignPositionInput, ReportingLineInput, CreateGroupInput, UpdateGroupInput, CreateGroupLinkInput, UpdateGroupLinkInput } from "./org.schemas.js";
 
 // org_unit_types/org_units/positions/reporting_lines/delegation rules. All tenant-scoped via RLS.
 @Injectable()
@@ -226,6 +226,141 @@ export class OrgService {
       );
       if (rows.length === 0) throw new DomainError("NOT_FOUND", "Харьяалал олдсонгүй эсвэл аль хэдийн дууссан.");
       return { ok: true };
+    });
+  }
+
+  // --- Working groups (api-spec: /working-groups) + group links (/org/group-links) ---
+
+  async listGroups(tenantId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) =>
+      (await c.query(
+        `SELECT g.id, g.name, g.body_category::text AS body_category, g.lifespan_type::text AS lifespan_type,
+                g.is_independent, g.privacy_level::text AS privacy_level, g.parent_org_unit_id,
+                g.charter_ref_no, g.purpose, g.chair_id, g.secretary_id, g.start_date, g.end_date,
+                g.archived_at, g.status,
+                chair.display_name AS chair_name, sec.display_name AS secretary_name,
+                (SELECT count(*)::int FROM working_group_members gm
+                  WHERE gm.tenant_id = g.tenant_id AND gm.working_group_id = g.id
+                    AND gm.effective_to IS NULL) AS member_count
+           FROM working_groups g
+           JOIN tenant_memberships chair ON chair.tenant_id = g.tenant_id AND chair.id = g.chair_id
+           LEFT JOIN tenant_memberships sec ON sec.tenant_id = g.tenant_id AND sec.id = g.secretary_id
+          WHERE g.archived_at IS NULL
+          ORDER BY g.start_date DESC, g.name`,
+      )).rows,
+    );
+  }
+
+  async createGroup(tenantId: string, input: CreateGroupInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      // SR-15: independent body = no parent, permanent, restricted
+      if (input.is_independent && (input.parent_org_unit_id || input.lifespan_type !== "PERMANENT" || input.privacy_level !== "RESTRICTED_MEMBERS")) {
+        throw new DomainError("VALIDATION_ERROR", "Тусгаар байгууллага: эцэг нэгжгүй, байнгы, хаалттай нууцлалтай байна.");
+      }
+      if (input.lifespan_type === "TEMPORARY" && !input.end_date) {
+        throw new DomainError("VALIDATION_ERROR", "Түр бүлэгт дуусах огноо заавал.");
+      }
+      if (input.end_date && input.end_date < input.start_date) {
+        throw new DomainError("VALIDATION_ERROR", "Дуусах огноо эхлэхээс өмнө байж болохгүй.");
+      }
+      const chairActive = await c.query(
+        "SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND id = $2 AND status = 'ACTIVE'",
+        [tenantId, input.chair_id],
+      );
+      if (chairActive.rows.length === 0) throw new DomainError("NOT_FOUND", "Ахлагчийн гишүүнчлэл олдсонгүй.");
+      const { rows } = await c.query(
+        `INSERT INTO working_groups
+           (id, tenant_id, name, body_category, lifespan_type, is_independent, privacy_level,
+            parent_org_unit_id, charter_ref_no, purpose, chair_id, secretary_id, start_date, end_date)
+         VALUES (gen_random_uuid(), $1, $2, $3::group_category, $4::group_lifespan, $5, $6::group_privacy_level,
+                 $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+        [tenantId, input.name, input.body_category, input.lifespan_type, input.is_independent,
+         input.privacy_level, input.parent_org_unit_id ?? null, input.charter_ref_no ?? null,
+         input.purpose ?? null, input.chair_id, input.secretary_id ?? null, input.start_date, input.end_date ?? null],
+      );
+      return rows[0];
+    });
+  }
+
+  async updateGroup(tenantId: string, groupId: string, input: UpdateGroupInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      if (input.archived === true) {
+        const openTargets = await c.query(
+          `SELECT 1 FROM task_targets tt JOIN tasks t ON t.id = tt.task_id AND t.tenant_id = tt.tenant_id
+            WHERE tt.target_working_group_id = $1 AND t.status IN ('APPROVED','IN_PROGRESS','BLOCKED','IN_REVIEW','CHANGES_REQUESTED') LIMIT 1`,
+          [groupId],
+        );
+        if (openTargets.rows.length > 0) {
+          throw new DomainError("POLICY_BLOCKED", "Нээлттэй ажилтай бүлгийг архивлахгүй.");
+        }
+      }
+      const { rows } = await c.query(
+        `UPDATE working_groups SET
+            name = COALESCE($3, name),
+            purpose = COALESCE($4, purpose),
+            secretary_id = COALESCE($5, secretary_id),
+            end_date = COALESCE($6, end_date),
+            archived_at = CASE WHEN $7 THEN now() ELSE archived_at END,
+            status = CASE WHEN $7 THEN 'ARCHIVED' ELSE status END
+          WHERE tenant_id = $1 AND id = $2 AND archived_at IS NULL RETURNING *`,
+        [tenantId, groupId, input.name ?? null, input.purpose ?? null, input.secretary_id ?? null,
+         input.end_date ?? null, input.archived === true],
+      );
+      if (rows.length === 0) throw new DomainError("NOT_FOUND", "Бүлэг олдсонгүй эсвэл аль хэдийн архивлагдсан.");
+      return rows[0];
+    });
+  }
+
+  async listGroupLinks(tenantId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) =>
+      (await c.query(
+        `SELECT gl.id, gl.group_a, gl.group_b, gl.valid_from, gl.valid_to,
+                ga.name AS group_a_name, gb.name AS group_b_name
+           FROM group_links gl
+           JOIN working_groups ga ON ga.tenant_id = gl.tenant_id AND ga.id = gl.group_a
+           JOIN working_groups gb ON gb.tenant_id = gl.tenant_id AND gb.id = gl.group_b
+          WHERE gl.valid_to IS NULL OR gl.valid_to >= CURRENT_DATE
+          ORDER BY gl.valid_from DESC`,
+      )).rows,
+    );
+  }
+
+  async createGroupLink(tenantId: string, input: CreateGroupLinkInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      if (input.group_a === input.group_b) {
+        throw new DomainError("VALIDATION_ERROR", "Өөрөө өөртэйгөө холбогдохгүй.");
+      }
+      // canonical order satisfies the group_a < group_b CHECK
+      const [a, b] = [input.group_a, input.group_b].sort();
+      if (input.valid_to && input.valid_to <= input.valid_from) {
+        throw new DomainError("VALIDATION_ERROR", "Дуусах огноо эхлэхээс хойш байна.");
+      }
+      const { rows } = await c.query(
+        `INSERT INTO group_links (id, tenant_id, group_a, group_b, valid_from, valid_to)
+         VALUES (gen_random_uuid(), $1, $2, $3, $4, $5) RETURNING *`,
+        [tenantId, a, b, input.valid_from, input.valid_to ?? null],
+      );
+      return rows[0];
+    });
+  }
+
+  async updateGroupLink(tenantId: string, linkId: string, input: UpdateGroupLinkInput) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const existing = await c.query(
+        "SELECT valid_from::text AS valid_from FROM group_links WHERE tenant_id = $1 AND id = $2 AND valid_to IS NULL",
+        [tenantId, linkId],
+      );
+      if (existing.rows.length === 0) throw new DomainError("NOT_FOUND", "Холбоо олдсонгүй эсвэл аль хэдийн дууссан.");
+      const validFrom = String(existing.rows[0].valid_from).slice(0, 10);
+      if (input.valid_to && input.valid_to <= validFrom) {
+        throw new DomainError("VALIDATION_ERROR", "Дуусах огноо эхлэхээс хойш байна.");
+      }
+      const { rows } = await c.query(
+        "UPDATE group_links SET valid_to = $3 WHERE tenant_id = $1 AND id = $2 AND valid_to IS NULL RETURNING *",
+        [tenantId, linkId, input.valid_to ?? null],
+      );
+      if (rows.length === 0) throw new DomainError("NOT_FOUND", "Холбоо олдсонгүй эсвэл аль хэдийн дууссан.");
+      return rows[0];
     });
   }
 

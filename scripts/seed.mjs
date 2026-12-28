@@ -74,16 +74,10 @@ try {
     ['report:read_self'], ['report:read_team'], ['report:read_org'], ['report:export'], ['audit:read'],
   ];
   for (const [k] of perms) {
-    await client.query('INSERT INTO permissions (key, description) VALUES ($1, $1) ON CONFLICT (key) DO NOTHING', [k]);
-  }
-  for (const code of ['TENANT_ADMIN', 'TENANT_OWNER']) {
-    const r = await client.query('SELECT id FROM roles WHERE code = $1 AND tenant_id = $2', [code, tenantId]);
-    for (const [k] of perms) {
-      await client.query('INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [r.rows[0].id, k]);
-    }
+    await client.query('INSERT INTO permissions (key, description) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [k, k]);
   }
 
-  // Built-in roles
+  // Built-in roles (must exist before permission grants below)
   const roleDefs = [
     ["TENANT_OWNER", "Эзэн"],
     ["TENANT_ADMIN", "Системийн админ"],
@@ -94,6 +88,32 @@ try {
   ];
   for (const [code, name] of roleDefs) {
     await client.query("INSERT INTO roles (id, tenant_id, code, name, is_system) VALUES ($1, $2, $3, $4, true)", [randomUUID(), tenantId, code, name]);
+  }
+
+  for (const code of ['TENANT_ADMIN', 'TENANT_OWNER']) {
+    const r = await client.query('SELECT id FROM roles WHERE code = $1 AND tenant_id = $2', [code, tenantId]);
+    for (const [k] of perms) {
+      await client.query('INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [r.rows[0].id, k]);
+    }
+  }
+
+  // Manager: inbox + decide + team workload; Employee: self-service basics
+  // (glossary-and-roles.md: manager distributes/decides, employee self + requests).
+  const rolePerms = {
+    EXECUTIVE: ['org:read', 'task:create', 'task:cancel', 'workload:read_self', 'workload:read_org',
+      'report:read_self', 'report:read_org'],
+    MANAGER: ['org:read', 'task:create', 'task:cancel', 'task:update_progress', 'task:close',
+      'approval:read_inbox', 'approval:decide', 'workload:read_self', 'workload:read_team',
+      'report:read_self', 'report:read_team'],
+    EMPLOYEE: ['task:create', 'task:update_progress', 'approval:delegate_self',
+      'workload:read_self', 'report:read_self'],
+    OBSERVER: ['org:read', 'workload:read_self'],
+  };
+  for (const [code, keys] of Object.entries(rolePerms)) {
+    const r = await client.query('SELECT id FROM roles WHERE code = $1 AND tenant_id = $2', [code, tenantId]);
+    for (const k of keys) {
+      await client.query('INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [r.rows[0].id, k]);
+    }
   }
 
   // Default policy + version v1

@@ -23,8 +23,8 @@
   - Батлах: preview бичилтгүй; apply 409 хуучирсан version — БАТЛАГДСАН: rollback OK, 409 VERSION_CONFLICT, apply + new_version тэнцсэн
 - [x] 1.4 Web: login page + invite accept page
   - Батлах: seed token-оор админ үүсгэж нэвтэрч болно — БАТЛАГДСАН: /login, /invite?token=, /dashboard бүгд 200, API proxy ажиллава
-- [~] 1.5 Web: /admin/org бүтцийн редактор (мод, нэгж, албан тушаал, бүлэг, холбоос)
-  - Нэгж үүсгэх/зөөх, албан тушаал үүсгэх, шууд харьяалал оноох UI ажиллаж байна. Бүлэг, холбоосын UI үлдсэн (түр бүлэг backend дараагийн алхам)
+- [x] 1.5 Web: /admin/org бүтцийн редактор (мод, нэгж, албан тушаал, бүлэг, холбоос)
+  - Батлах: түр бүлэг үүсгээд холбоос хаагдана — БАТЛАГДСАН 2026-12-28: бүлэг үүсгэх/архивлах, бүлгийн холбоос үүсгэх/хаах UI нэмэгдэв. Smoke: бүлэг 201, холбоос 201, archive 200, archived list-ээс нуугдана, self-link/valid_to==valid_from/temp-no-end → 400 VALIDATION_ERROR. updateGroupLink Date→::text засвар (pg date-ийг локал Date болгодог), хаах UI өчигдрийг ашиглана (DB CHECK valid_from < valid_to). matrix 52/52 PASS (TC-TGT-02 reason нэмэгдсэн)
 - [x] 1.6 Web: админ самбар нүүр (эзэнгүй нэгж, дуусах эрх, дутуу гишүүнчлэл тоолуур)
   - Батлах: тоон дээр дарахад жагсаалт нээгдэнэ — БАТЛАГДСАН: /admin тоолуур + эзэнгүй жагсаалт, build 200
 
@@ -50,9 +50,12 @@
 
 ## 4. Туршилт, нэвтрүүлэх
 
-- [ ] 4.1 S01–S10 тестийн матриц гүйлгэх
-- [ ] 4.2 DEV01–DEV08 шалгалт бүгд тэнцэх
-- [ ] 4.3 E2E: хоосон системээс 2 нэгж + түр бүлэг + өөр нэгжийн гишүүн батлуулах урсгал
+- [x] 4.1 S01–S10 тестийн матриц гүйлгэх
+  - Батлах: S01–S10 + TC-WRK/TC-TGT шалгуурууд API түвшинд — БАТЛАГДСАН 2026-12-28: scripts/e2e/matrix.mjs 52/52 PASS. S06 checklist gate, S07 original vs current due, S08 handover 6h/4h, S09 permission walls, S10 cycle 422 + apply stale 409, TC-TGT-01 unit-head routing, TC-TGT-02 SELECT_MEMBERS 3+2 assignee, TC-TGT-04 reject нэг нэгж → нөгөө хэвээр
+- [x] 4.2 DEV01–DEV08 шалгалт бүгд тэнцэх
+  - Батлах: DEV01 migration+seed idempotent, DEV02 revoked/used invite 409, DEV03 idempotency replay, DEV04 resolve-manager, DEV05 overlapping lines exclusion constraint, DEV06 SR-14 404, DEV07 group membership activate, DEV08 403 + band-only — БАТЛАГДСАН 2026-12-28
+- [x] 4.3 E2E: хоосон системээс 2 нэгж + түр бүлэг + өөр нэгжийн гишүүн батлуулах урсгал
+  - Батлах: бүрэн урсгал (login → org → task create → submit → inbox → approve → assignee → checklist → review → report) — БАТЛАГДСАН 2026-12-28: matrix.mjs дотор S06/S08/TC-TGT-02/DEV07 урсгалууд бүгд тэнцсэн. TC-TGT-04-ийн алдаа (нэг л approval_request үүсэх) засагдсан: target бүрд тусдаа request + step (api-spec §3.1)
 
 ## Дүрэм
 

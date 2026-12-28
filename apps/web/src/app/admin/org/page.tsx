@@ -16,6 +16,31 @@ interface UnitType {
   code: string;
   name: string;
 }
+interface Group {
+  id: string;
+  name: string;
+  body_category: string;
+  lifespan_type: string;
+  chair_name: string | null;
+  secretary_name: string | null;
+  start_date: string;
+  end_date: string | null;
+  member_count: number;
+}
+interface GroupLink {
+  id: string;
+  group_a: string;
+  group_b: string;
+  group_a_name: string;
+  group_b_name: string;
+  valid_from: string;
+  valid_to: string | null;
+}
+interface MemberRow {
+  id: string;
+  display_name: string;
+  email: string;
+}
 
 export default function AdminOrgPage() {
   const router = useRouter();
@@ -32,6 +57,21 @@ export default function AdminOrgPage() {
   const [posMgr, setPosMgr] = useState(false);
   const [rlSub, setRlSub] = useState("");
   const [rlMgr, setRlMgr] = useState("");
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [links, setLinks] = useState<GroupLink[]>([]);
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [gName, setGName] = useState("");
+  const [gCategory, setGCategory] = useState("AD_HOC_TASK_FORCE");
+  const [gChair, setGChair] = useState("");
+  const [gSecretary, setGSecretary] = useState("");
+  const [gStart, setGStart] = useState("");
+  const [gEnd, setGEnd] = useState("");
+  const [linkA, setLinkA] = useState("");
+  const [linkB, setLinkB] = useState("");
+  const [linkFrom, setLinkFrom] = useState("");
+  const [linkTo, setLinkTo] = useState("");
+  const [gError, setGError] = useState<string | null>(null);
+  const [gNotice, setGNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getAccessToken()) {
@@ -44,10 +84,19 @@ export default function AdminOrgPage() {
 
   async function reload() {
     try {
-      const [tree, types] = await Promise.all([api<OrgUnit[]>("/org/tree"), api<UnitType[]>("/org/unit-types")]);
+      const [tree, types, grps, lnks, mems] = await Promise.all([
+        api<OrgUnit[]>("/org/tree"),
+        api<UnitType[]>("/org/unit-types"),
+        api<Group[]>("/org/working-groups"),
+        api<GroupLink[]>("/org/group-links"),
+        api<MemberRow[]>("/admin/users"),
+      ]);
       setUnits(tree);
       setUnitTypes(types);
       if (types.length > 0 && types[0]) setNewTypeId((prev) => prev || types[0]!.id);
+      setGroups(grps);
+      setLinks(lnks);
+      setMembers(mems);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ачааллахад алдаа");
     }
@@ -143,6 +192,79 @@ export default function AdminOrgPage() {
     }
   }
 
+  async function createGroup(e: React.FormEvent) {
+    e.preventDefault();
+    setGError(null);
+    setGNotice(null);
+    try {
+      await api("/org/working-groups", {
+        method: "POST",
+        body: {
+          name: gName,
+          body_category: gCategory,
+          chair_id: gChair,
+          secretary_id: gSecretary || null,
+          start_date: gStart,
+          end_date: gEnd || null,
+        },
+      });
+      setGNotice("Бүлэг үүсгэлээ.");
+      setGName("");
+      setGChair("");
+      setGSecretary("");
+      setGStart("");
+      setGEnd("");
+      await reload();
+    } catch (err) {
+      setGError(err instanceof ApiError ? `${err.code}: ${err.message}` : "Бүлэг үүсгэхэд алдаа гарлаа");
+    }
+  }
+
+  async function archiveGroup(id: string) {
+    setGError(null);
+    setGNotice(null);
+    try {
+      await api(`/org/working-groups/${id}`, { method: "PATCH", body: { archived: true } });
+      setGNotice("Бүлэг архивлав.");
+      await reload();
+    } catch (err) {
+      setGError(err instanceof ApiError ? `${err.code}: ${err.message}` : "Архивлахад алдаа гарлаа");
+    }
+  }
+
+  async function createGroupLink(e: React.FormEvent) {
+    e.preventDefault();
+    setGError(null);
+    setGNotice(null);
+    try {
+      await api("/org/group-links", {
+        method: "POST",
+        body: { group_a: linkA, group_b: linkB, valid_from: linkFrom, valid_to: linkTo || null },
+      });
+      setGNotice("Холбоос үүсгэлээ.");
+      setLinkA("");
+      setLinkB("");
+      setLinkFrom("");
+      setLinkTo("");
+      await reload();
+    } catch (err) {
+      setGError(err instanceof ApiError ? `${err.code}: ${err.message}` : "Холбоос үүсгэхэд алдаа гарлаа");
+    }
+  }
+
+  async function closeGroupLink(id: string) {
+    setGError(null);
+    setGNotice(null);
+    try {
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      await api(`/org/group-links/${id}`, { method: "PATCH", body: { valid_to: yesterday } });
+      setGNotice("Холбоос хаалттай боллоо.");
+      await reload();
+    } catch (err) {
+      setGError(err instanceof ApiError ? `${err.code}: ${err.message}` : "Хаахад алдаа гарлаа");
+    }
+  }
+
   return (
     <main className="min-h-screen bg-slate-50">
       <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
@@ -152,6 +274,29 @@ export default function AdminOrgPage() {
         </button>
       </header>
       <div className="p-6 grid grid-cols-2 gap-6">
+        <section className="col-span-2">
+          <h2 className="text-lg font-semibold text-slate-800 mb-3">Ажлын бүлэг, комисс</h2>
+          {gError && <p className="text-red-600 text-sm mb-2">{gError}</p>}
+          {gNotice && <p className="text-green-700 text-sm mb-2">{gNotice}</p>}
+          <ul className="space-y-2 mb-4">
+            {groups.map((g) => (
+              <li key={g.id} className="bg-white rounded border border-slate-200 px-4 py-3 flex items-center justify-between">
+                <div>
+                  <span className="font-medium text-slate-900">{g.name}</span>
+                  <span className="ml-2 text-xs text-slate-500">{g.body_category}</span>
+                  <span className="ml-2 text-xs text-slate-500">{g.lifespan_type}</span>
+                  {g.chair_name && <span className="ml-2 text-sm text-slate-600">· дарга: {g.chair_name}</span>}
+                  <span className="ml-2 text-xs text-slate-500">· {g.member_count} гишүүн</span>
+                  {g.end_date && <span className="ml-2 text-xs text-slate-500">· дуусах: {g.end_date}</span>}
+                </div>
+                <button onClick={() => archiveGroup(g.id)} className="text-xs text-red-600 hover:text-red-800">
+                  Архивлах
+                </button>
+              </li>
+            ))}
+            {groups.length === 0 && <li className="text-sm text-slate-500">Бүлэг байхгүй.</li>}
+          </ul>
+        </section>
         <section>
           <h2 className="text-lg font-semibold text-slate-800 mb-3">Бүтэц</h2>
           {error && <p className="text-red-600 text-sm mb-2">{error}</p>}
@@ -252,6 +397,105 @@ export default function AdminOrgPage() {
               Оноох
             </button>
           </form>
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold text-slate-800 mt-6 mb-3">Ажлын бүлэг үүсгэх</h2>
+          <form onSubmit={createGroup} className="bg-white rounded border border-slate-200 p-4 space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Нэр</label>
+              <input required value={gName} onChange={(e) => setGName(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Ангилал</label>
+              <select value={gCategory} onChange={(e) => setGCategory(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
+                <option value="AD_HOC_TASK_FORCE">Түр ажлын хэсэг</option>
+                <option value="ACADEMIC_COUNCIL">Академийн зөвлөл</option>
+                <option value="ETHICS_COMMITTEE">Ёс зүйн комисс</option>
+                <option value="DISCIPLINARY_BOARD">Дисциплиний зөвлөл</option>
+                <option value="QUALITY_ASSURANCE">Чанарын хангалт</option>
+                <option value="ACCREDITATION_TEAM">Аккредитацийн баг</option>
+                <option value="EVENT_ORGANIZING_TEAM">Арга хэмжээний баг</option>
+                <option value="EXAM_COMMISSION">Шалгалтын комисс</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Дарга (membership ID)</label>
+              <input required value={gChair} onChange={(e) => setGChair(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Нарийн бичгийн дарга (membership ID, сонголттой)</label>
+              <input value={gSecretary} onChange={(e) => setGSecretary(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Эхлэх огноо</label>
+                <input required type="date" value={gStart} onChange={(e) => setGStart(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Дуусах огноо (түр бол заавал)</label>
+                <input type="date" value={gEnd} onChange={(e) => setGEnd(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
+              </div>
+            </div>
+            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700">
+              Үүсгэх
+            </button>
+          </form>
+        </section>
+
+        <section>
+          <h2 className="text-lg font-semibold text-slate-800 mb-3">Бүлгийн холбоос</h2>
+          <form onSubmit={createGroupLink} className="bg-white rounded border border-slate-200 p-4 space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Бүлэг A</label>
+              <select required value={linkA} onChange={(e) => setLinkA(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
+                <option value="" disabled>сонгох</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Бүлэг B</label>
+              <select required value={linkB} onChange={(e) => setLinkB(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
+                <option value="" disabled>сонгох</option>
+                {groups.filter((g) => g.id !== linkA).map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Хүчинтэй эхлэх</label>
+                <input required type="date" value={linkFrom} onChange={(e) => setLinkFrom(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Хүчинтэй дуусах</label>
+                <input type="date" value={linkTo} onChange={(e) => setLinkTo(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
+              </div>
+            </div>
+            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700" disabled={groups.length < 2}>
+              Холбох
+            </button>
+            {groups.length < 2 && <p className="text-xs text-slate-500">Холбоход хоёр бүлэг хэрэгтэй.</p>}
+          </form>
+
+          <ul className="space-y-2 mt-4">
+            {links.map((l) => (
+              <li key={l.id} className="bg-white rounded border border-slate-200 px-4 py-3 flex items-center justify-between">
+                <div>
+                  <span className="text-sm text-slate-900">{l.group_a_name} ↔ {l.group_b_name}</span>
+                  <span className="ml-2 text-xs text-slate-500">{l.valid_from} - {l.valid_to ?? "өнөөдөр"}</span>
+                </div>
+                {!l.valid_to && (
+                  <button onClick={() => closeGroupLink(l.id)} className="text-xs text-red-600 hover:text-red-800">
+                    Хаах
+                  </button>
+                )}
+              </li>
+            ))}
+            {links.length === 0 && <li className="text-sm text-slate-500">Холбоос байхгүй.</li>}
+          </ul>
         </section>
       </div>
     </main>

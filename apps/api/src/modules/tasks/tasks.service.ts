@@ -73,40 +73,70 @@ export class TasksService {
       }
 
       if (input.mode === "SUBMIT") {
-        // First approval step: requester's direct manager (resolved via org module ManagerResolver).
+        // Per-target approval: each target gets its own approval_request + first step
+        // (api-spec §3.1 response: targets[].approval_request). ORG_UNIT routes to that
+        // unit's head; PERSON routes to the requester's direct manager (TC-TGT-01/04).
         // SR-14: no task_assignees rows, no notifications until approval.
-        const manager = await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+        const targets = (await c.query<{
+          id: string;
+          target_type: string;
+          target_membership_id: string | null;
+          target_org_unit_id: string | null;
+          head_membership_id: string | null;
+        }>(
+          `SELECT tt.id, tt.target_type::text AS target_type, tt.target_membership_id, tt.target_org_unit_id,
+                  (SELECT pa.membership_id FROM position_assignments pa
+                     JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+                    WHERE p.tenant_id = tt.tenant_id AND p.org_unit_id = tt.target_org_unit_id
+                      AND p.is_managerial = true AND pa.effective_to IS NULL
+                    ORDER BY pa.is_primary DESC LIMIT 1) AS head_membership_id
+             FROM task_targets tt WHERE tt.tenant_id = $1 AND tt.task_id = $2`,
+          [tenantId, task.id],
+        )).rows;
         const policyVersion = (await c.query(
           "SELECT active_version_id FROM approval_policies WHERE tenant_id = $1 AND is_default = true LIMIT 1",
           [tenantId],
         )).rows[0]?.active_version_id;
         if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
 
-        // Snapshot at submit: target member's current workload (api-spec §2.5 submit).
-        const targetRes = await c.query<{ target_membership_id: string | null }>(
-          "SELECT target_membership_id FROM task_targets WHERE tenant_id = $1 AND task_id = $2 LIMIT 1",
-          [tenantId, task.id],
-        );
-        const targetMembershipId = targetRes.rows[0]?.target_membership_id;
-        const snapshot = targetMembershipId
-          ? await this.workloadCalculator.computeSnapshot(tenantId, targetMembershipId, c, null)
-          : null;
-
-        const req = await c.query(
-          `INSERT INTO approval_requests
-             (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
-              status, submitted_by, workload_snapshot_on_submit)
-           SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, $4::jsonb
-             FROM task_targets tt WHERE tt.task_id = $1 LIMIT 1 RETURNING id`,
-          [task.id, policyVersion, requesterMembershipId, JSON.stringify(snapshot ?? {})],
-        );
-        const requestId = req.rows[0].id;
-        await c.query(
-          `INSERT INTO approval_steps
-             (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
-           VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
-          [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
-        );
+        for (const tt of targets) {
+          const isUnit = tt.target_type === "ORG_UNIT" && tt.head_membership_id;
+          const manager = isUnit
+            ? tt.head_membership_id!
+            : await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+          // Snapshot at submit: target member's current workload (api-spec §2.5 submit).
+          const snapshot = tt.target_membership_id
+            ? await this.workloadCalculator.computeSnapshot(tenantId, tt.target_membership_id, c, null)
+            : null;
+          const req = await c.query<{ id: string }>(
+            `INSERT INTO approval_requests
+               (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
+                status, submitted_by, workload_snapshot_on_submit)
+             VALUES (gen_random_uuid(), $1, $2, 'TASK', $3, $4, 'REQUIRE_APPROVAL', 'PENDING', $5, $6::jsonb)
+             RETURNING id`,
+            [
+              tenantId,
+              tt.id,
+              policyVersion,
+              isUnit ? "UNIT_HEAD_TARGET" : "DIRECT_MANAGER_DEFAULT",
+              requesterMembershipId,
+              JSON.stringify(snapshot ?? {}),
+            ],
+          );
+          const requestId = req.rows[0]!.id;
+          await c.query(
+            `INSERT INTO approval_steps
+               (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
+             VALUES (gen_random_uuid(), $1, $2, 1, $3, $4, $5::jsonb, 'PENDING')`,
+            [
+              tenantId,
+              requestId,
+              isUnit ? "UNIT_HEAD" : "DIRECT_MANAGER",
+              manager,
+              JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"]),
+            ],
+          );
+        }
       }
 
       return task;
