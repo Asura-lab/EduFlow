@@ -3,6 +3,19 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getAccessToken, ApiError } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface OrgUnit {
   id: string;
@@ -41,6 +54,17 @@ interface MemberRow {
   display_name: string;
   email: string;
 }
+
+const CATEGORY_LABELS: Record<string, string> = {
+  AD_HOC_TASK_FORCE: "Түр ажлын хэсэг",
+  ACADEMIC_COUNCIL: "Академийн зөвлөл",
+  ETHICS_COMMITTEE: "Ёс зүйн комисс",
+  DISCIPLINARY_BOARD: "Дисциплиний зөвлөл",
+  QUALITY_ASSURANCE: "Чанарын хангалт",
+  ACCREDITATION_TEAM: "Аккредитацийн баг",
+  EVENT_ORGANIZING_TEAM: "Арга хэмжээний баг",
+  EXAM_COMMISSION: "Шалгалтын комисс",
+};
 
 export default function AdminOrgPage() {
   const router = useRouter();
@@ -266,236 +290,288 @@ export default function AdminOrgPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">EduFlow · Бүтцийн редактор</h1>
-        <button onClick={() => router.push("/dashboard")} className="text-sm text-slate-600 hover:text-slate-900">
+    <main className="min-h-screen bg-background">
+      <header className="flex items-center justify-between border-b px-6 py-4">
+        <h1 className="text-xl font-bold tracking-tight">EduFlow · Бүтцийн редактор</h1>
+        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
           Самбар руу
-        </button>
+        </Button>
       </header>
-      <div className="p-6 grid grid-cols-2 gap-6">
+      <div className="mx-auto grid max-w-7xl grid-cols-2 gap-6 p-6">
         <section className="col-span-2">
-          <h2 className="text-lg font-semibold text-slate-800 mb-3">Ажлын бүлэг, комисс</h2>
-          {gError && <p className="text-red-600 text-sm mb-2">{gError}</p>}
-          {gNotice && <p className="text-green-700 text-sm mb-2">{gNotice}</p>}
-          <ul className="space-y-2 mb-4">
-            {groups.map((g) => (
-              <li key={g.id} className="bg-white rounded border border-slate-200 px-4 py-3 flex items-center justify-between">
-                <div>
-                  <span className="font-medium text-slate-900">{g.name}</span>
-                  <span className="ml-2 text-xs text-slate-500">{g.body_category}</span>
-                  <span className="ml-2 text-xs text-slate-500">{g.lifespan_type}</span>
-                  {g.chair_name && <span className="ml-2 text-sm text-slate-600">· дарга: {g.chair_name}</span>}
-                  <span className="ml-2 text-xs text-slate-500">· {g.member_count} гишүүн</span>
-                  {g.end_date && <span className="ml-2 text-xs text-slate-500">· дуусах: {g.end_date}</span>}
-                </div>
-                <button onClick={() => archiveGroup(g.id)} className="text-xs text-red-600 hover:text-red-800">
-                  Архивлах
-                </button>
-              </li>
-            ))}
-            {groups.length === 0 && <li className="text-sm text-slate-500">Бүлэг байхгүй.</li>}
-          </ul>
-        </section>
-        <section>
-          <h2 className="text-lg font-semibold text-slate-800 mb-3">Бүтэц</h2>
-          {error && <p className="text-red-600 text-sm mb-2">{error}</p>}
-          {notice && <p className="text-green-700 text-sm mb-2">{notice}</p>}
-          <ul className="space-y-2">
-            {units.map((u) => (
-              <li key={u.id} className="bg-white rounded border border-slate-200 px-4 py-3" style={{ marginLeft: u.parent_id ? 24 : 0 }}>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-medium text-slate-900">{u.name}</span>
-                    <span className="ml-2 text-xs text-slate-500">{u.type_name}</span>
-                    {u.head_name && <span className="ml-2 text-sm text-slate-600">· {u.head_name}</span>}
-                  </div>
-                  <select
-                    className="text-xs border rounded px-2 py-1"
-                    value={u.parent_id ?? ""}
-                    onChange={(e) => moveUnit(u.id, e.target.value || null)}
-                  >
-                    <option value="">(үндсэн нэгж)</option>
-                    {units.filter((p) => p.id !== u.id).map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section>
-          <h2 className="text-lg font-semibold text-slate-800 mb-3">Шинэ нэгж нэмэх</h2>
-          <form onSubmit={createUnit} className="bg-white rounded border border-slate-200 p-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Нэр</label>
-              <input
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                className="w-full border border-slate-300 rounded px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Төрөл</label>
-              <select value={newTypeId} onChange={(e) => setNewTypeId(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
-                {unitTypes.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Эцэг нэгж</label>
-              <select value={newParent} onChange={(e) => setNewParent(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
-                <option value="">(үндсэн нэгж)</option>
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-            </div>
-            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700">
-              Үүсгэх
-            </button>
-          </form>
-
-          <h2 className="text-lg font-semibold text-slate-800 mt-6 mb-3">Албан тушаал нэмэх</h2>
-          <form onSubmit={createPosition} className="bg-white rounded border border-slate-200 p-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Нэгж</label>
-              <select value={posUnit} onChange={(e) => setPosUnit(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" required>
-                <option value="" disabled>сонгох</option>
-                {units.map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Албан тушаалын нэр</label>
-              <input required value={posTitle} onChange={(e) => setPosTitle(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-            </div>
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={posMgr} onChange={(e) => setPosMgr(e.target.checked)} />
-              Удирдлагын албан тушаал
-            </label>
-            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700">
-              Үүсгэх
-            </button>
-          </form>
-
-          <h2 className="text-lg font-semibold text-slate-800 mt-6 mb-3">Шууд харьяалал оноох</h2>
-          <form onSubmit={assignReportingLine} className="bg-white rounded border border-slate-200 p-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Харьяалагч (membership ID)</label>
-              <input required value={rlSub} onChange={(e) => setRlSub(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Дарга (membership ID)</label>
-              <input required value={rlMgr} onChange={(e) => setRlMgr(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
-            </div>
-            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700">
-              Оноох
-            </button>
-          </form>
-        </section>
-
-        <section>
-          <h2 className="text-lg font-semibold text-slate-800 mt-6 mb-3">Ажлын бүлэг үүсгэх</h2>
-          <form onSubmit={createGroup} className="bg-white rounded border border-slate-200 p-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Нэр</label>
-              <input required value={gName} onChange={(e) => setGName(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Ангилал</label>
-              <select value={gCategory} onChange={(e) => setGCategory(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
-                <option value="AD_HOC_TASK_FORCE">Түр ажлын хэсэг</option>
-                <option value="ACADEMIC_COUNCIL">Академийн зөвлөл</option>
-                <option value="ETHICS_COMMITTEE">Ёс зүйн комисс</option>
-                <option value="DISCIPLINARY_BOARD">Дисциплиний зөвлөл</option>
-                <option value="QUALITY_ASSURANCE">Чанарын хангалт</option>
-                <option value="ACCREDITATION_TEAM">Аккредитацийн баг</option>
-                <option value="EVENT_ORGANIZING_TEAM">Арга хэмжээний баг</option>
-                <option value="EXAM_COMMISSION">Шалгалтын комисс</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Дарга (membership ID)</label>
-              <input required value={gChair} onChange={(e) => setGChair(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Нарийн бичгийн дарга (membership ID, сонголттой)</label>
-              <input value={gSecretary} onChange={(e) => setGSecretary(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" placeholder="membership uuid" />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Эхлэх огноо</label>
-                <input required type="date" value={gStart} onChange={(e) => setGStart(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Дуусах огноо (түр бол заавал)</label>
-                <input type="date" value={gEnd} onChange={(e) => setGEnd(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-              </div>
-            </div>
-            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700">
-              Үүсгэх
-            </button>
-          </form>
-        </section>
-
-        <section>
-          <h2 className="text-lg font-semibold text-slate-800 mb-3">Бүлгийн холбоос</h2>
-          <form onSubmit={createGroupLink} className="bg-white rounded border border-slate-200 p-4 space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Бүлэг A</label>
-              <select required value={linkA} onChange={(e) => setLinkA(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
-                <option value="" disabled>сонгох</option>
+          <Card>
+            <CardHeader>
+              <CardTitle>Ажлын бүлэг, комисс</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {gError && <p className="mb-2 text-sm text-destructive">{gError}</p>}
+              {gNotice && <p className="mb-2 text-sm text-emerald-600">{gNotice}</p>}
+              <ul className="space-y-2">
                 {groups.map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
+                  <li key={g.id} className="flex items-center justify-between rounded-md border px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{g.name}</span>
+                      <Badge variant="secondary">{CATEGORY_LABELS[g.body_category] ?? g.body_category}</Badge>
+                      <Badge variant="outline">{g.lifespan_type}</Badge>
+                      {g.chair_name && <span className="text-sm text-muted-foreground">· дарга: {g.chair_name}</span>}
+                      <span className="text-xs text-muted-foreground">· {g.member_count} гишүүн</span>
+                      {g.end_date && <span className="text-xs text-muted-foreground">· дуусах: {g.end_date}</span>}
+                    </div>
+                    <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => archiveGroup(g.id)}>
+                      Архивлах
+                    </Button>
+                  </li>
                 ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Бүлэг B</label>
-              <select required value={linkB} onChange={(e) => setLinkB(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2">
-                <option value="" disabled>сонгох</option>
-                {groups.filter((g) => g.id !== linkA).map((g) => (
-                  <option key={g.id} value={g.id}>{g.name}</option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Хүчинтэй эхлэх</label>
-                <input required type="date" value={linkFrom} onChange={(e) => setLinkFrom(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Хүчинтэй дуусах</label>
-                <input type="date" value={linkTo} onChange={(e) => setLinkTo(e.target.value)} className="w-full border border-slate-300 rounded px-3 py-2" />
-              </div>
-            </div>
-            <button type="submit" className="bg-blue-600 text-white rounded px-4 py-2 font-medium hover:bg-blue-700" disabled={groups.length < 2}>
-              Холбох
-            </button>
-            {groups.length < 2 && <p className="text-xs text-slate-500">Холбоход хоёр бүлэг хэрэгтэй.</p>}
-          </form>
+                {groups.length === 0 && <li className="text-sm text-muted-foreground">Бүлэг байхгүй.</li>}
+              </ul>
+            </CardContent>
+          </Card>
+        </section>
 
-          <ul className="space-y-2 mt-4">
-            {links.map((l) => (
-              <li key={l.id} className="bg-white rounded border border-slate-200 px-4 py-3 flex items-center justify-between">
-                <div>
-                  <span className="text-sm text-slate-900">{l.group_a_name} ↔ {l.group_b_name}</span>
-                  <span className="ml-2 text-xs text-slate-500">{l.valid_from} - {l.valid_to ?? "өнөөдөр"}</span>
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Бүтэц</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
+              {notice && <p className="mb-2 text-sm text-emerald-600">{notice}</p>}
+              <ul className="space-y-2">
+                {units.map((u) => (
+                  <li key={u.id} className="rounded-md border px-4 py-3" style={{ marginLeft: u.parent_id ? 24 : 0 }}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <span className="font-medium">{u.name}</span>
+                        <span className="ml-2 text-xs text-muted-foreground">{u.type_name}</span>
+                        {u.head_name && <span className="ml-2 text-sm text-muted-foreground">· {u.head_name}</span>}
+                      </div>
+                      <Select value={u.parent_id ?? "__root__"} onValueChange={(v) => moveUnit(u.id, v === "__root__" ? null : v)}>
+                        <SelectTrigger className="h-8 w-44 text-xs">
+                          <SelectValue placeholder="(үндсэн нэгж)" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__root__">(үндсэн нэгж)</SelectItem>
+                          {units.filter((p) => p.id !== u.id).map((p) => (
+                            <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        </section>
+
+        <section className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Шинэ нэгж нэмэх</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createUnit} className="space-y-3">
+                <div className="space-y-2">
+                  <Label htmlFor="unit-name">Нэр</Label>
+                  <Input id="unit-name" required value={newName} onChange={(e) => setNewName(e.target.value)} />
                 </div>
-                {!l.valid_to && (
-                  <button onClick={() => closeGroupLink(l.id)} className="text-xs text-red-600 hover:text-red-800">
-                    Хаах
-                  </button>
-                )}
-              </li>
-            ))}
-            {links.length === 0 && <li className="text-sm text-slate-500">Холбоос байхгүй.</li>}
-          </ul>
+                <div className="space-y-2">
+                  <Label>Төрөл</Label>
+                  <Select required value={newTypeId} onValueChange={setNewTypeId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="— Сонгох —" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {unitTypes.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Эцэг нэгж</Label>
+                  <Select value={newParent || "__root__"} onValueChange={(v) => setNewParent(v === "__root__" ? "" : v)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="(үндсэн нэгж)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__root__">(үндсэн нэгж)</SelectItem>
+                      {units.map((u) => (
+                        <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button type="submit">Үүсгэх</Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Албан тушаал нэмэх</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createPosition} className="space-y-3">
+                <div className="space-y-2">
+                  <Label>Нэгж</Label>
+                  <Select required value={posUnit} onValueChange={setPosUnit}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="сонгох" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {units.map((u) => (
+                        <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="pos-title">Албан тушаалын нэр</Label>
+                  <Input id="pos-title" required value={posTitle} onChange={(e) => setPosTitle(e.target.value)} />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox id="pos-mgr" checked={posMgr} onCheckedChange={(v) => setPosMgr(v === true)} />
+                  <Label htmlFor="pos-mgr">Удирдлагын албан тушаал</Label>
+                </div>
+                <Button type="submit">Үүсгэх</Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Шууд харьяалал оноох</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={assignReportingLine} className="space-y-3">
+                <div className="space-y-2">
+                  <Label htmlFor="rl-sub">Харьяалагч (membership ID)</Label>
+                  <Input id="rl-sub" required value={rlSub} onChange={(e) => setRlSub(e.target.value)} placeholder="membership uuid" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="rl-mgr">Дарга (membership ID)</Label>
+                  <Input id="rl-mgr" required value={rlMgr} onChange={(e) => setRlMgr(e.target.value)} placeholder="membership uuid" />
+                </div>
+                <Button type="submit">Оноох</Button>
+              </form>
+            </CardContent>
+          </Card>
+        </section>
+
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Ажлын бүлэг үүсгэх</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createGroup} className="space-y-3">
+                <div className="space-y-2">
+                  <Label htmlFor="g-name">Нэр</Label>
+                  <Input id="g-name" required value={gName} onChange={(e) => setGName(e.target.value)} />
+                </div>
+                <div className="space-y-2">
+                  <Label>Ангилал</Label>
+                  <Select value={gCategory} onValueChange={setGCategory}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(CATEGORY_LABELS).map(([v, l]) => (
+                        <SelectItem key={v} value={v}>{l}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="g-chair">Дарга (membership ID)</Label>
+                  <Input id="g-chair" required value={gChair} onChange={(e) => setGChair(e.target.value)} placeholder="membership uuid" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="g-secretary">Нарийн бичгийн дарга (membership ID, сонголттой)</Label>
+                  <Input id="g-secretary" value={gSecretary} onChange={(e) => setGSecretary(e.target.value)} placeholder="membership uuid" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="g-start">Эхлэх огноо</Label>
+                    <Input id="g-start" required type="date" value={gStart} onChange={(e) => setGStart(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="g-end">Дуусах огноо (түр бол заавал)</Label>
+                    <Input id="g-end" type="date" value={gEnd} onChange={(e) => setGEnd(e.target.value)} />
+                  </div>
+                </div>
+                <Button type="submit">Үүсгэх</Button>
+              </form>
+            </CardContent>
+          </Card>
+        </section>
+
+        <section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Бүлгийн холбоос</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form onSubmit={createGroupLink} className="space-y-3">
+                <div className="space-y-2">
+                  <Label>Бүлэг A</Label>
+                  <Select required value={linkA} onValueChange={setLinkA}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="сонгох" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {groups.map((g) => (
+                        <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Бүлэг B</Label>
+                  <Select required value={linkB} onValueChange={setLinkB}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="сонгох" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {groups.filter((g) => g.id !== linkA).map((g) => (
+                        <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label htmlFor="link-from">Хүчинтэй эхлэх</Label>
+                    <Input id="link-from" required type="date" value={linkFrom} onChange={(e) => setLinkFrom(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="link-to">Хүчинтэй дуусах</Label>
+                    <Input id="link-to" type="date" value={linkTo} onChange={(e) => setLinkTo(e.target.value)} />
+                  </div>
+                </div>
+                <Button type="submit" disabled={groups.length < 2}>Холбох</Button>
+                {groups.length < 2 && <p className="text-xs text-muted-foreground">Холбоход хоёр бүлэг хэрэгтэй.</p>}
+              </form>
+
+              <ul className="space-y-2">
+                {links.map((l) => (
+                  <li key={l.id} className="flex items-center justify-between rounded-md border px-4 py-3">
+                    <div>
+                      <span className="text-sm">{l.group_a_name} ↔ {l.group_b_name}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">{l.valid_from} - {l.valid_to ?? "өнөөдөр"}</span>
+                    </div>
+                    {!l.valid_to && (
+                      <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => closeGroupLink(l.id)}>
+                        Хаах
+                      </Button>
+                    )}
+                  </li>
+                ))}
+                {links.length === 0 && <li className="text-sm text-muted-foreground">Холбоос байхгүй.</li>}
+              </ul>
+            </CardContent>
+          </Card>
         </section>
       </div>
     </main>

@@ -3,6 +3,17 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getAccessToken } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface WeeklySeries {
   period_start: string;
@@ -20,13 +31,13 @@ interface Snapshot {
   weekly_series: WeeklySeries[];
 }
 
-const BAND_STYLE: Record<string, string> = {
-  UNDERLOADED: "bg-blue-100 text-blue-800",
-  AVAILABLE: "bg-emerald-100 text-emerald-800",
-  OPTIMAL: "bg-green-100 text-green-800",
-  WARNING: "bg-amber-100 text-amber-800",
-  OVERLOADED: "bg-red-100 text-red-800",
-  NO_CAPACITY: "bg-slate-200 text-slate-700",
+const BAND_VARIANT: Record<string, "secondary" | "default" | "outline" | "destructive"> = {
+  UNDERLOADED: "secondary",
+  AVAILABLE: "outline",
+  OPTIMAL: "default",
+  WARNING: "outline",
+  OVERLOADED: "destructive",
+  NO_CAPACITY: "secondary",
 };
 
 function pct(v: number | null): string {
@@ -49,60 +60,66 @@ export default function MyWorkloadPage() {
   }, [router]);
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">EduFlow · Миний ачаалал</h1>
-        <button onClick={() => router.push("/dashboard")} className="text-sm text-slate-600 hover:text-slate-900">
+    <main className="min-h-screen bg-background">
+      <header className="flex items-center justify-between border-b px-6 py-4">
+        <h1 className="text-xl font-bold tracking-tight">EduFlow · Миний ачаалал</h1>
+        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
           Самбар руу
-        </button>
+        </Button>
       </header>
-      <div className="p-6 max-w-3xl mx-auto">
-        {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
-        {!snap && !error && <p className="text-sm text-slate-500">Ачааллаж байна...</p>}
+      <div className="mx-auto max-w-3xl space-y-4 p-6">
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {!snap && !error && <p className="text-sm text-muted-foreground">Ачааллаж байна...</p>}
         {snap && (
           <>
-            <div className="bg-white rounded border border-slate-200 p-4 mb-4 flex items-center justify-between">
-              <div>
-                <div className="text-sm text-slate-600">Оргодолын долоо хоног</div>
-                <div className="text-2xl font-bold text-slate-900">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  Оргодолын долоо хоног
+                </CardTitle>
+                <Badge variant={BAND_VARIANT[snap.band] ?? "secondary"}>{snap.band}</Badge>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold tracking-tight">
                   {snap.peak_week_start ?? "—"} · {pct(snap.peak_week_projected_pct)}
                 </div>
-              </div>
-              <span className={`px-3 py-1 rounded-full text-sm font-medium ${BAND_STYLE[snap.band] ?? ""}`}>
-                {snap.band}
-              </span>
-            </div>
-            <table className="w-full bg-white rounded border border-slate-200 text-sm">
-              <thead>
-                <tr className="text-left text-slate-600 border-b border-slate-200">
-                  <th className="px-3 py-2">Долоо хоног</th>
-                  <th className="px-3 py-2">Нөөц (ц)</th>
-                  <th className="px-3 py-2">Идэвхтэй</th>
-                  <th className="px-3 py-2">Хүлээгдэж</th>
-                  <th className="px-3 py-2">Нийт</th>
-                </tr>
-              </thead>
-              <tbody>
-                {snap.weekly_series.map((w) => (
-                  <tr key={w.period_start} className="border-b border-slate-100">
-                    <td className="px-3 py-2 font-medium text-slate-900">{w.period_start}</td>
-                    <td className="px-3 py-2">{w.capacity_hours}</td>
-                    <td className="px-3 py-2">{pct(w.active_pct)}</td>
-                    <td className="px-3 py-2">{pct(w.reserved_pct)}</td>
-                    <td className={`px-3 py-2 font-semibold ${(w.projected_pct ?? 0) >= 100 ? "text-red-600" : "text-slate-900"}`}>
-                      {pct(w.projected_pct)}
-                    </td>
-                  </tr>
-                ))}
-                {snap.weekly_series.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-3 py-4 text-slate-500 text-center">
-                      Бүртгэлтэй ачаалал байхгүй.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Долоо хоног</TableHead>
+                      <TableHead>Нөөц (ц)</TableHead>
+                      <TableHead>Идэвхтэй</TableHead>
+                      <TableHead>Хүлээгдэж</TableHead>
+                      <TableHead>Нийт</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {snap.weekly_series.map((w) => (
+                      <TableRow key={w.period_start}>
+                        <TableCell className="font-medium">{w.period_start}</TableCell>
+                        <TableCell>{w.capacity_hours}</TableCell>
+                        <TableCell>{pct(w.active_pct)}</TableCell>
+                        <TableCell>{pct(w.reserved_pct)}</TableCell>
+                        <TableCell className={(w.projected_pct ?? 0) >= 100 ? "font-semibold text-destructive" : "font-semibold"}>
+                          {pct(w.projected_pct)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {snap.weekly_series.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={5} className="text-center text-muted-foreground">
+                          Бүртгэлтэй ачаалал байхгүй.
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           </>
         )}
       </div>

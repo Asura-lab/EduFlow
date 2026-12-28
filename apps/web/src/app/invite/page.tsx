@@ -3,6 +3,10 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api, setAccessToken } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 function InviteForm() {
   const router = useRouter();
@@ -36,40 +40,46 @@ function InviteForm() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-slate-100">
-      <form onSubmit={onSubmit} className="w-full max-w-sm bg-white rounded-lg shadow p-8 space-y-4">
-        <h1 className="text-2xl font-bold text-slate-900 text-center">Урилга идэвхжүүлэх</h1>
-        {!token && <p className="text-sm text-red-600">Урилгын token байхгүй. Имэйл дэх холбоосоор дахин орно уу.</p>}
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">Шинэ нууц үг</label>
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full border border-slate-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-slate-700 mb-1">Нууц үг давтах</label>
-          <input
-            type="password"
-            required
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className="w-full border border-slate-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button
-          type="submit"
-          disabled={loading || !token}
-          className="w-full bg-blue-600 text-white rounded py-2 font-medium hover:bg-blue-700 disabled:opacity-50"
-        >
-          {loading ? "Идэвжүүлж байна..." : "Идэвхжүүлэх"}
-        </button>
-      </form>
+    <main className="flex min-h-screen items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-sm">
+        <CardHeader>
+          <CardTitle className="text-center text-xl">Урилга идэвхжүүлэх</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={onSubmit} className="space-y-4">
+            {!token && (
+              <p className="text-sm text-destructive">
+                Урилгын token байхгүй. Имэйл дэх холбоосоор дахин орно уу.
+              </p>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="password">Шинэ нууц үг</Label>
+              <Input
+                id="password"
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="confirm">Нууц үг давтах</Label>
+              <Input
+                id="confirm"
+                type="password"
+                required
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+              />
+            </div>
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            <Button type="submit" disabled={loading || !token} className="w-full">
+              {loading ? "Идэвжүүлж байна..." : "Идэвхжүүлэх"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </main>
   );
 }

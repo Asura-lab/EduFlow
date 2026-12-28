@@ -741,7 +741,7 @@ section("TC-TGT-04 - reject of one target leaves other target intact");
   });
   const taskId = t.json?.data?.id ?? t.json?.id;
   const r = await db.query(
-    `SELECT s.id AS step_id, s.version, r.id AS request_id, tt.target_org_unit_id
+    `SELECT s.id AS step_id, s.version, r.id AS request_id, tt.target_org_unit_id, s.approver_membership_id
        FROM approval_requests r
        JOIN approval_steps s ON s.approval_request_id = r.id
        JOIN task_targets tt ON tt.id = r.task_target_id
@@ -749,7 +749,8 @@ section("TC-TGT-04 - reject of one target leaves other target intact");
     [taskId],
   );
   assert(r.rows.length === 2, "TC-TGT-04", `requests ${r.rows.length}`, "2 requests for 2 units");
-  const first = r.rows[0];
+  // Reject the step the manager actually owns (rows[0] order is not guaranteed).
+  const first = r.rows.find((x) => x.approver_membership_id === M.manager) ?? r.rows[0];
   if (first) {
     const d = await api(tokens.manager, "POST", `/approvals/steps/${first.step_id}/actions`,
       { action_type: "REJECT", version: first.version, reason: "TC-TGT-04 reject one" });
