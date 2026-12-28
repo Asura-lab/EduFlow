@@ -104,9 +104,11 @@ try {
       'report:read_self', 'report:read_org'],
     MANAGER: ['org:read', 'task:create', 'task:cancel', 'task:update_progress', 'task:close',
       'approval:read_inbox', 'approval:decide', 'workload:read_self', 'workload:read_team',
-      'report:read_self', 'report:read_team'],
+      'report:read_self', 'report:read_team', 'duty:read', 'duty:write', 'leave:read',
+      'leave:write', 'leave:approve'],
     EMPLOYEE: ['task:create', 'task:update_progress', 'approval:delegate_self',
-      'workload:read_self', 'report:read_self'],
+      'workload:read_self', 'report:read_self', 'duty:read', 'duty:write', 'leave:read',
+      'leave:write'],
     OBSERVER: ['org:read', 'workload:read_self'],
   };
   for (const [code, keys] of Object.entries(rolePerms)) {

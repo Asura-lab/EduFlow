@@ -73,22 +73,57 @@ export class WorkloadCalculatorService {
     return { ...DEFAULT_CONFIG, ...cfg };
   }
 
-  // Net weekly capacity: contract hours minus base duties and approved leaves
+  // Net weekly capacity: contract hours minus base duties, approved leaves and holidays
   // overlapping the week (workload-calculation-engine.md §5 step 1, §8 leave/duty rules).
+  // TC-WRK-04: on a day covered by both a leave and a base duty, subtract once (max).
   private async netCapacity(
     tenantId: string,
     membershipId: string,
     tx: QueryableClient,
     weekStart: string,
   ): Promise<number> {
-    const profileRes = await tx.query<{ weekly_contract_hours: string }>(
-      "SELECT weekly_contract_hours::text AS weekly_contract_hours FROM employee_work_profiles WHERE tenant_id = $1 AND membership_id = $2",
+    const profileRes = await tx.query<{ weekly_contract_hours: string; calendar_id: string }>(
+      "SELECT weekly_contract_hours::text AS weekly_contract_hours, calendar_id FROM employee_work_profiles WHERE tenant_id = $1 AND membership_id = $2",
       [tenantId, membershipId],
     );
-    const contract = profileRes.rows[0] ? Number(profileRes.rows[0].weekly_contract_hours) : 40.0;
+    const profile = profileRes.rows[0];
+    const contract = profile ? Number(profile.weekly_contract_hours) : 40.0;
     const weekEnd = new Date(`${weekStart}T00:00:00.000Z`);
     weekEnd.setUTCDate(weekEnd.getUTCDate() + 7);
 
+    // Calendar: profile's calendar, else the tenant default (mask + per-day hours + holidays).
+    let calendarId = profile?.calendar_id ?? null;
+    if (!calendarId) {
+      const def = await tx.query<{ id: string }>(
+        "SELECT id FROM work_calendars WHERE tenant_id = $1 ORDER BY is_default DESC, name LIMIT 1",
+        [tenantId],
+      );
+      calendarId = def.rows[0]?.id ?? null;
+    }
+    let workdaysMask = 31; // Mon-Fri by default
+    let holidayHours = new Map<string, number>();
+    if (calendarId) {
+      const cal = await tx.query<{ workdays_mask: number; hours_per_day: string }>(
+        "SELECT workdays_mask, hours_per_day::text AS hours_per_day FROM work_calendars WHERE tenant_id = $1 AND id = $2",
+        [tenantId, calendarId],
+      );
+      if (cal.rows[0]) {
+        workdaysMask = cal.rows[0].workdays_mask;
+        const hol = await tx.query<{ holiday_date: string; hours_off: string }>(
+          "SELECT holiday_date::text AS holiday_date, hours_off::text AS hours_off FROM calendar_holidays WHERE tenant_id = $1 AND calendar_id = $2 AND holiday_date >= $3::date AND holiday_date < $4::date",
+          [tenantId, calendarId, weekStart, weekEnd.toISOString().slice(0, 10)],
+        );
+        for (const h of hol.rows) holidayHours.set(h.holiday_date, Number(h.hours_off));
+      }
+    }
+    const isWorkday = (dateStr: string): boolean => {
+      const d = new Date(`${dateStr}T00:00:00.000Z`);
+      const dow = d.getUTCDay(); // 0=Sun..6=Sat
+      const bit = dow === 0 ? 64 : 1 << (dow - 1);
+      return (workdaysMask & bit) !== 0;
+    };
+
+    // Base duties: weekly hours spread over the week's working days.
     const dutiesRes = await tx.query<{ hours_per_week: string; effective_from: string; effective_to: string | null }>(
       `SELECT hours_per_week::text AS hours_per_week, effective_from::text AS effective_from, effective_to::text AS effective_to
          FROM employee_base_duties
@@ -96,9 +131,16 @@ export class WorkloadCalculatorService {
           AND effective_from < $3::date AND COALESCE(effective_to, 'infinity'::date) >= $4::date`,
       [tenantId, membershipId, weekEnd.toISOString().slice(0, 10), weekStart],
     );
-    let capacity = contract;
-    for (const d of dutiesRes.rows) capacity -= Number(d.hours_per_week);
+    const dutyPerWeek = dutiesRes.rows.reduce((sum, d) => sum + Number(d.hours_per_week), 0);
+    let workdayCount = 0;
+    for (let i = 0; i < 7; i++) {
+      const day = new Date(`${weekStart}T00:00:00.000Z`);
+      day.setUTCDate(day.getUTCDate() + i);
+      if (isWorkday(day.toISOString().slice(0, 10))) workdayCount += 1;
+    }
+    const dutyPerDay = workdayCount > 0 ? dutyPerWeek / workdayCount : 0;
 
+    // Day-by-day deduction: max(duty, leave, holiday) per working day, never double-counted.
     const leavesRes = await tx.query<{ hours_per_day: string | null; start_date: string; end_date: string }>(
       `SELECT hours_per_day::text AS hours_per_day, start_date::text AS start_date, end_date::text AS end_date
          FROM employee_leaves
@@ -106,17 +148,19 @@ export class WorkloadCalculatorService {
           AND start_date < $3::date AND end_date >= $4::date`,
       [tenantId, membershipId, weekEnd.toISOString().slice(0, 10), weekStart],
     );
-    for (const l of leavesRes.rows) {
-      const perDay = l.hours_per_day !== null ? Number(l.hours_per_day) : 8.0;
-      const from = new Date(`${l.start_date}T00:00:00.000Z`);
-      const to = new Date(`${l.end_date}T00:00:00.000Z`);
-      to.setUTCDate(to.getUTCDate() + 1);
-      const overlapStart = Math.max(from.getTime(), new Date(`${weekStart}T00:00:00.000Z`).getTime());
-      const overlapEnd = Math.min(to.getTime(), weekEnd.getTime());
-      const days = Math.max(0, Math.floor((overlapEnd - overlapStart) / 86_400_000));
-      capacity -= days * perDay;
+    let deduction = 0;
+    for (let i = 0; i < 7; i++) {
+      const day = new Date(`${weekStart}T00:00:00.000Z`);
+      day.setUTCDate(day.getUTCDate() + i);
+      const dayStr = day.toISOString().slice(0, 10);
+      if (!isWorkday(dayStr)) continue;
+      const leaveHours = leavesRes.rows
+        .filter((l) => l.start_date <= dayStr && l.end_date >= dayStr)
+        .reduce((max, l) => Math.max(max, l.hours_per_day !== null ? Number(l.hours_per_day) : 8.0), 0);
+      const holiday = holidayHours.get(dayStr) ?? 0;
+      deduction += Math.max(dutyPerDay, leaveHours, holiday);
     }
-    return Math.max(0, capacity);
+    return Math.max(0, contract - deduction);
   }
 
   // Fresh peak-week calculation for one membership across Active+Reserved+Proposed layers.

@@ -482,6 +482,174 @@ section("S09 - permission walls");
   assert(r3.status === 403, "S09", `employee org read ${r3.status}`, "org tree denied for employee");
 }
 
+section("S02 - time sources: profile, base duties, leaves, calendars, intervals");
+{
+  // Idempotent baseline: drop leftovers from previous matrix runs.
+  await db.query("DELETE FROM employee_base_duties WHERE membership_id = $1", [M.employee]);
+  await db.query("DELETE FROM employee_leaves WHERE membership_id = $1 AND start_date >= '2027-03-01'", [M.employee]);
+  await db.query("DELETE FROM work_intervals WHERE membership_id = $1 AND source_ref LIKE 's02-%'", [M.employee]);
+
+  // Employee profile: default calendar fallback, PUT creates or updates.
+  const put = await api(tokens.employee, "PUT", `/workload/profiles/${M.employee}`, { weekly_contract_hours: 40 });
+  assert(put.status === 200, "S02-profile", `put ${put.status} ${JSON.stringify(put.json).slice(0, 140)}`);
+  const prof = (put.json?.data ?? put.json) ?? {};
+  assert(!!prof.calendar_id, "S02-profile", "no calendar_id on profile", "default calendar fallback");
+  // Manager over the subtree can read; employee cannot read the manager's.
+  const mgrRead = await api(tokens.manager, "GET", `/workload/profiles/${M.employee}`);
+  assert(mgrRead.status === 200, "S02-profile", `manager read ${mgrRead.status}`);
+  const empCross = await api(tokens.employee, "GET", `/workload/profiles/${M.manager}`);
+  assert(empCross.status === 403, "S02-profile", `cross read ${empCross.status}`, "cross-member 403");
+
+  // Base duty: employee creates for self; cross-member write denied.
+  const duty = await api(tokens.employee, "POST", "/workload/base-duties", {
+    membership_id: M.employee, title: "S02 хичээл", duty_type: "TEACHING",
+    hours_per_week: 10, effective_from: "2026-01-01",
+  });
+  assert(duty.status === 201, "S02-duty", `create ${duty.status} ${JSON.stringify(duty.json).slice(0, 140)}`);
+  const dutyId = (duty.json?.data ?? duty.json)?.id;
+  const dutyCross = await api(tokens.employee, "POST", "/workload/base-duties", {
+    membership_id: M.manager, title: "no", duty_type: "TEACHING",
+    hours_per_week: 1, effective_from: "2026-01-01",
+  });
+  assert(dutyCross.status === 403, "S02-duty", `cross ${dutyCross.status}`, "cross-member duty 403");
+  const dutyList = await api(tokens.employee, "GET", `/workload/base-duties?membership_id=${M.employee}`);
+  assert(dutyList.status === 200, "S02-duty", `list ${dutyList.status}`);
+
+  // Leave: employee self-create starts PENDING; only a leave:approve holder decides.
+  const leave = await api(tokens.employee, "POST", "/workload/leaves", {
+    membership_id: M.employee, leave_type: "VACATION",
+    start_date: "2027-03-01", end_date: "2027-03-02", hours_per_day: 8,
+  });
+  assert(leave.status === 201, "S02-leave", `create ${leave.status}`);
+  const leaveId = (leave.json?.data ?? leave.json)?.id;
+  const leaveRow = (leave.json?.data ?? leave.json) ?? {};
+  assert(leaveRow.status === "PENDING", "S02-leave", `status ${leaveRow.status}`, "self-created leave PENDING");
+  const empApprove = await api(tokens.employee, "PATCH", `/workload/leaves/${leaveId}`, { status: "APPROVED" });
+  assert(empApprove.status === 403, "S02-leave", `self-approve ${empApprove.status}`, "no leave:approve for employee");
+  const mgrApprove = await api(tokens.manager, "PATCH", `/workload/leaves/${leaveId}`, { status: "APPROVED" });
+  assert(mgrApprove.status === 200, "S02-leave", `approve ${mgrApprove.status}`);
+
+  // Calendar + holiday: admin-only writes (tenant:update); employee read needs tenant:read which
+  // employees do not hold per glossary - the wall is asserted in S09.
+  const cals = await api(tokens.admin, "GET", "/calendars");
+  assert(cals.status === 200, "S02-calendar", `list ${cals.status}`);
+  const calId = ((cals.json?.data ?? cals.json)?.[0])?.id;
+  const hol = await api(tokens.admin, "POST", `/calendars/${calId}/holidays`, {
+    holiday_date: "2027-03-03", name: "S02 баяр", hours_off: 8,
+  });
+  assert(hol.status === 201, "S02-calendar", `holiday ${hol.status}`);
+  const empCal = await api(tokens.employee, "POST", "/calendars", { name: "no" });
+  assert(empCal.status === 403, "S02-calendar", `emp create ${empCal.status}`, "employee calendar 403");
+
+  // Interval: employee self-create (draft), manager confirms, double-confirm 409.
+  const iv = await api(tokens.employee, "POST", "/workload/intervals", {
+    membership_id: M.employee, kind: "TEACHING",
+    starts_at: "2027-03-01T10:00:00.000Z", ends_at: "2027-03-01T12:00:00.000Z",
+    source_ref: `s02-${M.employee.slice(0, 8)}`,
+  });
+  assert(iv.status === 201, "S02-interval", `create ${iv.status}`);
+  const ivId = (iv.json?.data ?? iv.json)?.id;
+  const cf = await api(tokens.manager, "POST", `/workload/intervals/${ivId}/confirm`);
+  assert(cf.status === 200 || cf.status === 201, "S02-interval", `confirm ${cf.status}`);
+  const cf2 = await api(tokens.manager, "POST", `/workload/intervals/${ivId}/confirm`);
+  assert(cf2.status === 409, "S02-interval", `double ${cf2.status}`, "double confirm 409");
+}
+
+section("TC-WRK-04 - leave and base duty same day subtract once");
+{
+  // Fresh membership profile: 40h contract, one APPROVED leave covering the whole week
+  // AND a 20h/week duty: max(leave 8/day, duty 4/day) = 8/day -> C = 0, not negative.
+  // (TC-WRK-04: the same day must never be subtracted twice.)
+  const weekMon = "2027-03-08"; // a Monday
+  const duty = await api(tokens.employee, "POST", "/workload/base-duties", {
+    membership_id: M.employee, title: "TC-WRK-04 duty", duty_type: "TEACHING",
+    hours_per_week: 20, effective_from: "2027-03-01",
+  });
+  assert(duty.status === 201, "TC-WRK-04", `duty ${duty.status}`);
+  // Leave Mon-Fri full week 8h/day.
+  const leave = await api(tokens.employee, "POST", "/workload/leaves", {
+    membership_id: M.employee, leave_type: "VACATION",
+    start_date: weekMon, end_date: "2027-03-12", hours_per_day: 8,
+  });
+  assert(leave.status === 201, "TC-WRK-04", `leave ${leave.status}`);
+  const leaveId = (leave.json?.data ?? leave.json)?.id;
+  await api(tokens.manager, "PATCH", `/workload/leaves/${leaveId}`, { status: "APPROVED" });
+  // Task due that week so the week appears in the series; approve it so the
+  // assignee row (the layer the calculator reads) exists.
+  const due = new Date(`${weekMon}T23:59:00.000Z`).toISOString();
+  const t = await api(tokens.manager, "POST", "/tasks", {
+    mode: "SUBMIT", title: `TC-WRK-04 ${Date.now()}`, due_at: due, estimated_hours: 4,
+    targets: [{ target_type: "PERSON", membership_id: M.employee, requested_hours: 4 }],
+    checklists: [],
+  });
+  assert(t.status === 201, "TC-WRK-04", `task ${t.status}`);
+  const taskId = (t.json?.data ?? t.json)?.id;
+  const step = (await db.query(
+    `SELECT s.id AS step_id, s.version FROM approval_requests r
+       JOIN approval_steps s ON s.approval_request_id = r.id
+      WHERE r.task_target_id IN (SELECT id FROM task_targets WHERE task_id = $1)`,
+    [taskId],
+  )).rows[0];
+  if (!step) { fail("TC-WRK-04", "no step"); }
+  else {
+    const ap = await api(tokens.admin, "POST", `/approvals/steps/${step.step_id}/actions`, {
+      action_type: "APPROVE", version: step.version,
+    });
+    assert(ap.status === 200 || ap.status === 201, "TC-WRK-04", `approve ${ap.status} ${JSON.stringify(ap.json).slice(0, 140)}`);
+  }
+  const w = await api(tokens.employee, "GET", "/workload/me");
+  const series = (w.json?.data ?? w.json)?.weekly_series ?? [];
+  const wk = series.find((x) => x.period_start === weekMon);
+  assert(!!wk, "TC-WRK-04", `week ${weekMon} missing`);
+  if (wk) {
+    assert(Math.abs(wk.capacity_hours - 0) < 0.01, "TC-WRK-04",
+      `C=${wk.capacity_hours} expected 0`, "leave+duty same day counted once");
+  }
+}
+
+section("TC-WRK-05 - holiday week splits proportionally over working days");
+{
+  // Holiday Wed of 2027-03-15 week (Mon-Fri mask): 8h off. Duty 20h/week continues.
+  // Expected: duty 4/day * 5 + holiday 8 = 28 deducted -> C = 12.
+  const cal = await api(tokens.admin, "GET", "/calendars");
+  const calId = ((cal.json?.data ?? cal.json)?.[0])?.id;
+  const hol = await api(tokens.admin, "POST", `/calendars/${calId}/holidays`, {
+    holiday_date: "2027-03-17", name: "TC-WRK-05 баяр", hours_off: 8,
+  });
+  assert(hol.status === 201, "TC-WRK-05", `holiday ${hol.status}`);
+  const due = new Date("2027-03-19T23:59:00.000Z").toISOString();
+  const t = await api(tokens.manager, "POST", "/tasks", {
+    mode: "SUBMIT", title: `TC-WRK-05 ${Date.now()}`, due_at: due, estimated_hours: 10,
+    targets: [{ target_type: "PERSON", membership_id: M.employee, requested_hours: 10 }],
+    checklists: [],
+  });
+  assert(t.status === 201, "TC-WRK-05", `task ${t.status}`);
+  const taskId = (t.json?.data ?? t.json)?.id;
+  const step = (await db.query(
+    `SELECT s.id AS step_id, s.version FROM approval_requests r
+       JOIN approval_steps s ON s.approval_request_id = r.id
+      WHERE r.task_target_id IN (SELECT id FROM task_targets WHERE task_id = $1)`,
+    [taskId],
+  )).rows[0];
+  if (!step) { fail("TC-WRK-05", "no step"); }
+  else {
+    const ap = await api(tokens.admin, "POST", `/approvals/steps/${step.step_id}/actions`, {
+      action_type: "APPROVE", version: step.version,
+    });
+    assert(ap.status === 200 || ap.status === 201, "TC-WRK-05", `approve ${ap.status} ${JSON.stringify(ap.json).slice(0, 140)}`);
+  }
+  const w = await api(tokens.employee, "GET", "/workload/me");
+  const series = (w.json?.data ?? w.json)?.weekly_series ?? [];
+  const wk = series.find((x) => x.period_start === "2027-03-15");
+  assert(!!wk, "TC-WRK-05", "week missing");
+  if (wk) {
+    // duties active this week: S02 10h + TC-WRK-04 20h = 30h/week = 6/day over 5 workdays;
+    // holiday Wed max(6, 8) = 8, other 4 days 6 each -> deduction 8 + 24 = 32 -> C = 8.
+    assert(Math.abs(wk.capacity_hours - 8) < 0.01, "TC-WRK-05",
+      `C=${wk.capacity_hours} expected 8`, "holiday deducted once");
+  }
+}
+
 section("TC-WRK-01 - workload weekly series structure");
 {
   const w = await api(tokens.manager, "GET", "/workload/me");
