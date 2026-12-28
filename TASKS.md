@@ -60,6 +60,18 @@
 - [x] 4.3 E2E: хоосон системээс 2 нэгж + түр бүлэг + өөр нэгжийн гишүүн батлуулах урсгал
   - Батлах: бүрэн урсгал (login → org → task create → submit → inbox → approve → assignee → checklist → review → report) — БАТЛАГДСАН 2026-12-28: matrix.mjs дотор S06/S08/TC-TGT-02/DEV07 урсгалууд бүгд тэнцсэн. TC-TGT-04-ийн алдаа (нэг л approval_request үүсэх) засагдсан: target бүрд тусдаа request + step (api-spec §3.1)
 
+## 5. Хэрэглээнд гаргах (dev / prod тусдаа)
+
+- [ ] 5.1 Орчны тусгаарлалт: dev, prod хоёр тусдаа орчин
+  - Хийх: docker-compose.prod.yml (эсвэл тусдаа VPS/кластер), тусдаа DB (eduflow_dev / eduflow_prod), тусдаа Redis/MinIO/Mailpit (prod-д бодит SMTP+S3), тусдаа .env (JWT_SECRET, DB credentials хоёр орчинд өөр), dev-д seed/E2E test data, prod-д цэвэр tenant
+  - Батлах: dev орчинд E2E матриц ажиллана; prod-д seed/test data байхгүй; хоёр орчны портын хаяг, домэйн тусдаа
+- [ ] 5.2 Prod deploy: HTTPS + reverse proxy + backup
+  - Хийх: Caddy/Nginx (auto HTTPS), API :3000 + Web :3001 proxy, DB өдөр тусам backup (pg_dump cron), нууц мэдээлэл .env (git-д орохгүй), README-д deploy заавар
+  - Батлах: https://<домэйн> дээр login → task → approve урсгал ажиллана; backup file сэргээгдэж үзсэн
+- [ ] 5.3 Prod аюулгүй байдлын эхний шалгалт
+  - Хийх: JWT_SECRET 32+ random byte, CORS зөвхөн prod домэйн, rate limit (login), RLS prod DB-д идэвх эсэхийг шалгах, admin invite token-г prod-д нэг удаа үүсгэх
+  - Батлах: /admin эрхгүй 403, хуучин token 401, audit log prod-д бичигдэж байна
+
 ## Дүрэм
 
 - Хэрэглэгчээс өөр хүн commit-д гарахгүй; авто commit/push хориглото
