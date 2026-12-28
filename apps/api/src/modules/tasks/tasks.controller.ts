@@ -15,7 +15,7 @@ export class TasksController {
   constructor(@Inject(TasksService) private readonly tasks: TasksService) {}
 
   @Get()
-  @RequirePermissions("task:create", "task:update_progress", "task:close")
+  @RequirePermissions("task:create", "task:update_progress", "task:close", "workload:read_self")
   list(@Req() req: AuthenticatedRequest, @Query("scope") scope = "created_by_me") {
     return this.tasks.list(req.user.tenantId, req.user.membershipId, scope);
   }
@@ -47,7 +47,7 @@ export class TasksController {
   }
 
   @Get(":id")
-  @RequirePermissions("task:create", "task:update_progress", "task:close")
+  @RequirePermissions("task:create", "task:update_progress", "task:close", "workload:read_self")
   getById(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
     return this.tasks.getById(req.user.tenantId, req.user.membershipId, id);
   }

@@ -196,6 +196,7 @@ export class ApprovalsService {
       matched_rule_code: string;
       decision_mode: string;
       overload_guard: string;
+      subject_kind: string;
       task_target_id: string | null;
       submitted_by: string;
       task_id: string | null;
@@ -213,6 +214,7 @@ export class ApprovalsService {
               s.allowed_actions, s.status::text AS status, s.version, s.sla_due_at, s.on_sla_breach,
               r.id AS request_id, r.status::text AS request_status, r.version AS request_version,
               r.policy_version_id, r.matched_rule_code, r.decision_mode, r.overload_guard,
+              r.subject_kind::text AS subject_kind,
               r.task_target_id, r.submitted_by,
               t.id AS task_id, t.version AS task_version, t.status::text AS task_status,
               t.assignment_kind::text AS assignment_kind, t.requester_membership_id,
@@ -485,9 +487,55 @@ export class ApprovalsService {
       );
     }
 
-    // Status rollup: assignee → target → task (worst status wins)
+    // Status rollup: assignee → target → task (worst status wins).
+    // APPROVE with distribution creates assignees per the distribution plan
+    // (TC-TGT-02: SELECT_MEMBERS with explicit hours; ALL_MEMBERS even split).
+    const dist = "distribution" in input ? input.distribution : undefined;
+    if (newTaskStatus === "APPROVED" && step.task_id && dist?.mode === "SELECT_MEMBERS" && dist.members?.length) {
+      const targetRow = (await tx.query<{ effective_due_at: Date; effective_priority: string }>(
+        "SELECT effective_due_at, effective_priority::text AS effective_priority FROM task_targets WHERE tenant_id = $1 AND id = $2",
+        [tenantId, step.task_target_id!],
+      )).rows[0];
+      for (const m of dist.members) {
+        const unitRes = await tx.query<{ org_unit_id: string | null }>(
+          `SELECT p.org_unit_id FROM position_assignments pa
+             JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+            WHERE p.tenant_id = $1 AND pa.membership_id = $2 AND pa.effective_to IS NULL
+            ORDER BY pa.is_primary DESC LIMIT 1`,
+          [tenantId, m.membership_id],
+        );
+        await tx.query(
+          `INSERT INTO task_assignees
+             (id, tenant_id, task_id, task_target_id, assignee_membership_id, status,
+              allocated_hours, logged_hours_total, progress_pct, effective_due_at,
+              effective_priority, assigned_unit_id)
+           VALUES (gen_random_uuid(), $1, $2, $3, $4, 'APPROVED', $5, 0, 0, $6, $7, $8)
+           ON CONFLICT (task_id, assignee_membership_id) DO NOTHING`,
+          [
+            tenantId,
+            step.task_id,
+            step.task_target_id!,
+            m.membership_id,
+            m.hours,
+            targetRow?.effective_due_at ?? new Date(),
+            targetRow?.effective_priority ?? "MEDIUM",
+            unitRes.rows[0]?.org_unit_id ?? null,
+          ],
+        );
+      }
+    }
     if (newTaskStatus && step.task_id) {
-      await this.rollupTaskStatus(tenantId, step.task_target_id!, step.task_id, newTaskStatus, actorMembershipId, tx);
+      await this.rollupTaskStatus(tenantId, step.task_target_id!, step.task_id, newTaskStatus, actorMembershipId, tx, dist);
+    }
+
+    // GROUP membership request: approval activates the working-group membership (TC-DEV07).
+    if (step.subject_kind === "GROUP" && newRequestStatus === "APPROVED") {
+      await tx.query(
+        `UPDATE working_group_members
+            SET approval_status = 'APPROVED', joined_at = now()
+          WHERE tenant_id = $1 AND approval_req_id = $2`,
+        [tenantId, requestId],
+      );
     }
 
     // Transactional outbox (ADR-008): event written in the same transaction.
@@ -647,7 +695,10 @@ export class ApprovalsService {
     decidedStatus: string,
     actorMembershipId: string,
     tx: QueryableClient,
+    dist?: { mode: string; members?: { membership_id: string; hours: number }[] | null; sub_unit_id?: string | null } | null,
   ): Promise<void> {
+    // Distributed approve: assignees already created above; still roll statuses up.
+    const distributed = decidedStatus === "APPROVED" && dist?.mode === "SELECT_MEMBERS" && !!dist.members?.length;
     // SR-14 gate lifts on APPROVE: create the assignee row now (target was PERSON with one membership)
     if (decidedStatus === "APPROVED") {
       const target = await tx.query<{ target_type: string; target_membership_id: string | null }>(
@@ -685,7 +736,7 @@ export class ApprovalsService {
       [tenantId, taskTargetId],
     );
     const assignee = assigneeRes.rows[0];
-    if (assignee) {
+    if (assignee && !distributed) {
       await tx.query(
         `UPDATE task_assignees SET status = $2::task_status, version = version + 1
           WHERE tenant_id = $1 AND id = $3 AND version = $4`,

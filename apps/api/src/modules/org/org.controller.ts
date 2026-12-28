@@ -3,7 +3,7 @@ import { JwtGuard, AuthenticatedRequest } from "../identity/jwt.guard.js";
 import { RequirePermissions } from "../identity/roles.decorator.js";
 import { ZodValidationPipe } from "../../common/validation.pipe.js";
 import { OrgService } from "./org.service.js";
-import { createUnitSchema, moveUnitSchema, createPositionSchema, assignPositionSchema, reportingLineSchema } from "./org.schemas.js";
+import { createUnitSchema, moveUnitSchema, createPositionSchema, assignPositionSchema, reportingLineSchema, createGroupSchema, updateGroupSchema, createGroupLinkSchema, updateGroupLinkSchema } from "./org.schemas.js";
 
 // All routes require auth; org:* permissions per api-specification.md §2.3.
 @Controller("org")
@@ -112,6 +112,58 @@ export class OrgController {
   @RequirePermissions("org:write")
   previewChanges(@Req() req: AuthenticatedRequest, @Body() body: { version: number; changes: unknown[] }) {
     return this.org.previewChanges(req.user.tenantId, body.version, body.changes ?? []);
+  }
+
+  // Working groups (api-spec: GET/POST /working-groups, PATCH /working-groups/:id)
+  @Get("working-groups")
+  @RequirePermissions("org:read")
+  listGroups(@Req() req: AuthenticatedRequest) {
+    return this.org.listGroups(req.user.tenantId);
+  }
+
+  @Post("working-groups")
+  @RequirePermissions("org:write")
+  createGroup(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(createGroupSchema)) body: unknown,
+  ) {
+    return this.org.createGroup(req.user.tenantId, body as never);
+  }
+
+  @Patch("working-groups/:id")
+  @RequirePermissions("org:write")
+  updateGroup(
+    @Req() req: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(updateGroupSchema)) body: unknown,
+  ) {
+    return this.org.updateGroup(req.user.tenantId, id, body as never);
+  }
+
+  // Group links (api-spec: GET/POST /org/group-links, PATCH /org/group-links/:id)
+  @Get("group-links")
+  @RequirePermissions("org:read")
+  listGroupLinks(@Req() req: AuthenticatedRequest) {
+    return this.org.listGroupLinks(req.user.tenantId);
+  }
+
+  @Post("group-links")
+  @RequirePermissions("org:write")
+  createGroupLink(
+    @Req() req: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(createGroupLinkSchema)) body: unknown,
+  ) {
+    return this.org.createGroupLink(req.user.tenantId, body as never);
+  }
+
+  @Patch("group-links/:id")
+  @RequirePermissions("org:write")
+  updateGroupLink(
+    @Req() req: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(updateGroupLinkSchema)) body: unknown,
+  ) {
+    return this.org.updateGroupLink(req.user.tenantId, id, body as never);
   }
 
   @Post("changes/apply")

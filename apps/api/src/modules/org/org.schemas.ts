@@ -44,3 +44,46 @@ export const reportingLineSchema = z.object({
   effective_to: z.string().date().nullish(),
 });
 export type ReportingLineInput = z.infer<typeof reportingLineSchema>;
+
+// Working groups (api-spec: GET/POST /working-groups, PATCH /working-groups/:id)
+export const createGroupSchema = z.object({
+  name: z.string().min(1).max(200),
+  body_category: z.enum([
+    "ETHICS_COMMITTEE", "ACADEMIC_COUNCIL", "DISCIPLINARY_BOARD", "QUALITY_ASSURANCE",
+    "ACCREDITATION_TEAM", "EVENT_ORGANIZING_TEAM", "EXAM_COMMISSION", "AD_HOC_TASK_FORCE",
+  ]).default("AD_HOC_TASK_FORCE"),
+  lifespan_type: z.enum(["PERMANENT", "TEMPORARY"]).default("TEMPORARY"),
+  is_independent: z.boolean().default(false),
+  privacy_level: z.enum(["PUBLIC_LIST", "RESTRICTED_MEMBERS"]).default("PUBLIC_LIST"),
+  parent_org_unit_id: z.string().uuid().nullish(),
+  charter_ref_no: z.string().max(80).nullish(),
+  purpose: z.string().max(4000).nullish(),
+  chair_id: z.string().uuid(),
+  secretary_id: z.string().uuid().nullish(),
+  start_date: z.string().date(),
+  end_date: z.string().date().nullish(),
+});
+export type CreateGroupInput = z.infer<typeof createGroupSchema>;
+
+export const updateGroupSchema = z.object({
+  name: z.string().min(1).max(200).nullish(),
+  purpose: z.string().max(4000).nullish(),
+  secretary_id: z.string().uuid().nullish(),
+  end_date: z.string().date().nullish(),
+  archived: z.boolean().nullish(),
+});
+export type UpdateGroupInput = z.infer<typeof updateGroupSchema>;
+
+// Group links (api-spec: GET/POST /org/group-links, PATCH /org/group-links/:id)
+export const createGroupLinkSchema = z.object({
+  group_a: z.string().uuid(),
+  group_b: z.string().uuid(),
+  valid_from: z.string().date(),
+  valid_to: z.string().date().nullish(),
+});
+export type CreateGroupLinkInput = z.infer<typeof createGroupLinkSchema>;
+
+export const updateGroupLinkSchema = z.object({
+  valid_to: z.string().date().nullish(),
+});
+export type UpdateGroupLinkInput = z.infer<typeof updateGroupLinkSchema>;
