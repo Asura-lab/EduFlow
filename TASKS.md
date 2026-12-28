@@ -50,6 +50,9 @@
 
 ## 4. Туршилт, нэвтрүүлэх
 
+- [x] 4.0 S02 цагийн эх үүсвэр: profile, base duties, leaves, calendars, holidays, intervals
+  - Батлах: ажилтан өөрийн leave үүсгэж дарга батална, баяр/чөлөө/үүрэг нэг өдөрт давхар хасахгүй — БАТЛАГДСАН 2026-12-28: GET/PUT /workload/profiles/:id (default calendar fallback), GET/POST/DELETE /workload/base-duties, GET/POST/PATCH /workload/leaves (leave:approve gate), GET/POST /calendars + POST /calendars/:id/holidays, POST /workload/intervals + confirm (double 409). Manager subtree access (reporting_lines recursive), cross-member 403. Calculator: calendar holidays + workdays_mask, өдөр бүр max(duty, leave, holiday). Матриц 80/80 PASS (S02 + TC-WRK-04 + TC-WRK-05 нэмэгдсэн)
+
 - [x] 4.1 S01–S10 тестийн матриц гүйлгэх
   - Батлах: S01–S10 + TC-WRK/TC-TGT шалгуурууд API түвшинд — БАТЛАГДСАН 2026-12-28: scripts/e2e/matrix.mjs 52/52 PASS. S06 checklist gate, S07 original vs current due, S08 handover 6h/4h, S09 permission walls, S10 cycle 422 + apply stale 409, TC-TGT-01 unit-head routing, TC-TGT-02 SELECT_MEMBERS 3+2 assignee, TC-TGT-04 reject нэг нэгж → нөгөө хэвээр
 - [x] 4.2 DEV01–DEV08 шалгалт бүгд тэнцэх
