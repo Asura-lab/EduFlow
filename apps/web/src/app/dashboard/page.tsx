@@ -2,7 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Building2, LogOut, Plus } from "lucide-react";
 import { api, getAccessToken } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface OrgUnit {
   id: string;
@@ -31,40 +34,59 @@ export default function DashboardPage() {
   }, [router]);
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">EduFlow · Самбар</h1>
-        <button
-          onClick={() => router.push("/login")}
-          className="text-sm text-slate-600 hover:text-slate-900"
-        >
+    <main className="min-h-screen bg-background">
+      <header className="flex items-center justify-between border-b px-6 py-4">
+        <h1 className="text-xl font-bold tracking-tight">EduFlow · Самбар</h1>
+        <Button variant="ghost" size="sm" onClick={() => router.push("/login")}>
+          <LogOut />
           Гарах
-        </button>
+        </Button>
       </header>
-      <div className="p-6">
-        <div className="flex gap-3 mb-6">
-          <a href="/tasks/new" className="bg-blue-600 text-white rounded px-4 py-2 text-sm font-medium hover:bg-blue-700">
-            + Даалгавар өгөх
-          </a>
-          <a href="/approvals" className="bg-white border border-slate-300 rounded px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            Батлах хүсэлтүүд
-          </a>
-          <a href="/workload" className="bg-white border border-slate-300 rounded px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            Миний ачаалал
-          </a>
+      <div className="mx-auto max-w-5xl space-y-6 p-6">
+        <div className="flex flex-wrap gap-3">
+          <Button asChild>
+            <a href="/tasks/new">
+              <Plus />
+              Даалгавар өгөх
+            </a>
+          </Button>
+          <Button asChild variant="outline">
+            <a href="/approvals">Батлах хүсэлтүүд</a>
+          </Button>
+          <Button asChild variant="outline">
+            <a href="/workload">Миний ачаалал</a>
+          </Button>
         </div>
-        <h2 className="text-lg font-semibold text-slate-800 mb-3">Байгууллагын бүтэц</h2>
-        {error && <p className="text-red-600 text-sm">{error}</p>}
-        <ul className="space-y-2">
-          {units.map((u) => (
-            <li key={u.id} className="bg-white rounded border border-slate-200 px-4 py-3" style={{ marginLeft: u.parent_id ? 24 : 0 }}>
-              <span className="font-medium text-slate-900">{u.name}</span>
-              <span className="ml-2 text-xs text-slate-500">{u.type_name}</span>
-              {u.head_name && <span className="ml-2 text-sm text-slate-600">· {u.head_name}</span>}
-            </li>
-          ))}
-          {units.length === 0 && !error && <p className="text-sm text-slate-500">Бүтэц хоосон байна.</p>}
-        </ul>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Building2 className="h-5 w-5" />
+              Байгууллагын бүтэц
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
+            <ul className="space-y-2">
+              {units.map((u) => (
+                <li
+                  key={u.id}
+                  className="flex items-center justify-between rounded-md border px-4 py-3"
+                  style={{ marginLeft: u.parent_id ? 24 : 0 }}
+                >
+                  <span className="font-medium">{u.name}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {u.type_name}
+                    {u.head_name && ` · ${u.head_name}`}
+                  </span>
+                </li>
+              ))}
+              {units.length === 0 && !error && (
+                <li className="text-sm text-muted-foreground">Бүтэц хоосон байна.</li>
+              )}
+            </ul>
+          </CardContent>
+        </Card>
       </div>
     </main>
   );

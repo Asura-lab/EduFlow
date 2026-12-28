@@ -2,7 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Check, X } from "lucide-react";
 import { api, getAccessToken, ApiError } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 
 interface InboxRow {
   step_id: string;
@@ -23,11 +28,11 @@ interface InboxRow {
   requester_name: string;
 }
 
-const PRIORITY_STYLE: Record<string, string> = {
-  LOW: "bg-slate-100 text-slate-700",
-  MEDIUM: "bg-blue-100 text-blue-800",
-  HIGH: "bg-amber-100 text-amber-800",
-  CRITICAL: "bg-red-100 text-red-800",
+const PRIORITY_VARIANT: Record<string, "secondary" | "default" | "outline" | "destructive"> = {
+  LOW: "secondary",
+  MEDIUM: "default",
+  HIGH: "outline",
+  CRITICAL: "destructive",
 };
 
 export default function ApprovalsPage() {
@@ -77,43 +82,39 @@ export default function ApprovalsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">EduFlow · Батлах хүсэлтүүд</h1>
-        <button onClick={() => router.push("/dashboard")} className="text-sm text-slate-600 hover:text-slate-900">
+    <main className="min-h-screen bg-background">
+      <header className="flex items-center justify-between border-b px-6 py-4">
+        <h1 className="text-xl font-bold tracking-tight">EduFlow · Батлах хүсэлтүүд</h1>
+        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
           Самбар руу
-        </button>
+        </Button>
       </header>
-      <div className="p-6 max-w-4xl mx-auto">
-        {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
-        {notice && <p className="text-green-700 text-sm mb-3">{notice}</p>}
-        {rows.length === 0 && !error && <p className="text-sm text-slate-500">Хүлээгдэж буй хүсэлт байхгүй.</p>}
-        <ul className="space-y-3">
-          {rows.map((row) => {
-            const isDirective = row.assignment_kind === "DIRECTIVE";
-            return (
-              <li key={row.step_id} className="bg-white rounded border border-slate-200 p-4">
+      <div className="mx-auto max-w-4xl space-y-3 p-6">
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {notice && <p className="text-sm text-emerald-600">{notice}</p>}
+        {rows.length === 0 && !error && (
+          <p className="text-sm text-muted-foreground">Хүлээгдэж буй хүсэлт байхгүй.</p>
+        )}
+        {rows.map((row) => {
+          const isDirective = row.assignment_kind === "DIRECTIVE";
+          return (
+            <Card key={row.step_id}>
+              <CardContent className="p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-slate-900">{row.title ?? row.subject_kind}</span>
-                      {row.task_code && <span className="text-xs text-slate-500">{row.task_code}</span>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{row.title ?? row.subject_kind}</span>
+                      {row.task_code && <span className="text-xs text-muted-foreground">{row.task_code}</span>}
                       {row.task_priority && (
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${PRIORITY_STYLE[row.task_priority] ?? ""}`}>
+                        <Badge variant={PRIORITY_VARIANT[row.task_priority] ?? "secondary"}>
                           {row.task_priority}
-                        </span>
+                        </Badge>
                       )}
-                      {isDirective ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-fuchsia-100 text-fuchsia-800">
-                          ТУШААЛ
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-sky-100 text-sky-800">
-                          ХҮСЭЛТ
-                        </span>
-                      )}
+                      <Badge variant={isDirective ? "destructive" : "secondary"}>
+                        {isDirective ? "ТУШААЛ" : "ХҮСЭЛТ"}
+                      </Badge>
                     </div>
-                    <p className="text-sm text-slate-600 mt-1">
+                    <p className="mt-1 text-sm text-muted-foreground">
                       Өгсөн: {row.requester_name}
                       {row.due_at && ` · Дуусах: ${new Date(row.due_at).toLocaleDateString("mn-MN")}`}
                       {row.estimated_hours != null && ` · ${row.estimated_hours} ц`}
@@ -121,42 +122,42 @@ export default function ApprovalsPage() {
                     </p>
                   </div>
                   {row.sla_due_at && (
-                    <span className="text-xs text-slate-500 whitespace-nowrap">
+                    <span className="whitespace-nowrap text-xs text-muted-foreground">
                       SLA: {new Date(row.sla_due_at).toLocaleString("mn-MN")}
                     </span>
                   )}
                 </div>
-                <div className="mt-3 flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <Input
                     value={reason[row.step_id] ?? ""}
                     onChange={(e) => setReason((prev) => ({ ...prev, [row.step_id]: e.target.value }))}
                     placeholder="Тайлбар / шалтгаан (хэт ачаалалтай үед заавал)"
-                    className="flex-1 border border-slate-300 rounded px-3 py-1.5 text-sm"
+                    className="flex-1"
                   />
                   <div className="flex gap-2">
-                    <button
+                    <Button
                       disabled={busy === row.step_id}
                       onClick={() => decide(row, isDirective ? "ACKNOWLEDGE_DISPATCH" : "APPROVE")}
-                      className="bg-green-600 text-white rounded px-3 py-1.5 text-sm font-medium hover:bg-green-700 disabled:opacity-50"
                     >
+                      <Check />
                       {isDirective ? "Хүлээн авах" : "Зөвшөөрөх"}
-                    </button>
+                    </Button>
                     {!isDirective && (
-                      <button
+                      <Button
+                        variant="destructive"
                         disabled={busy === row.step_id}
                         onClick={() => decide(row, "REJECT")}
-                        className="bg-red-600 text-white rounded px-3 py-1.5 text-sm font-medium hover:bg-red-700 disabled:opacity-50"
                       >
+                        <X />
                         Татгалзах
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
+              </CardContent>
+            </Card>
+          );
+        })}
       </div>
     </main>
   );

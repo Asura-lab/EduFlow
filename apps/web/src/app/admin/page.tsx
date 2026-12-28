@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getAccessToken } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface OrgUnit {
   id: string;
@@ -38,48 +40,47 @@ export default function AdminPage() {
   const pending = invites.length;
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold text-slate-900">EduFlow · Админ самбар</h1>
-        <button onClick={() => router.push("/dashboard")} className="text-sm text-slate-600 hover:text-slate-900">
+    <main className="min-h-screen bg-background">
+      <header className="flex items-center justify-between border-b px-6 py-4">
+        <h1 className="text-xl font-bold tracking-tight">EduFlow · Админ самбар</h1>
+        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
           Самбар руу
-        </button>
+        </Button>
       </header>
-      <div className="p-6">
-        {error && <p className="text-red-600 text-sm mb-3">{error}</p>}
-        <div className="grid grid-cols-3 gap-4 mb-6">
-          <button
-            onClick={() => router.push("/admin/org")}
-            className="bg-white rounded border border-slate-200 p-4 text-left hover:border-blue-400"
-          >
-            <div className="text-3xl font-bold text-slate-900">{headless.length}</div>
-            <div className="text-sm text-slate-600">Эзэнгүй нэгж</div>
-          </button>
-          <button
-            onClick={() => router.push("/admin/org")}
-            className="bg-white rounded border border-slate-200 p-4 text-left hover:border-blue-400"
-          >
-            <div className="text-3xl font-bold text-slate-900">{units.length}</div>
-            <div className="text-sm text-slate-600">Нийт нэгж</div>
-          </button>
-          <button
-            onClick={() => router.push("/admin/org")}
-            className="bg-white rounded border border-slate-200 p-4 text-left hover:border-blue-400"
-          >
-            <div className="text-3xl font-bold text-slate-900">{pending}</div>
-            <div className="text-sm text-slate-600">Хүлээгдэж буй урилга</div>
-          </button>
+      <div className="mx-auto max-w-5xl space-y-6 p-6">
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        <div className="grid grid-cols-3 gap-4">
+          {[
+            { value: headless.length, label: "Эзэнгүй нэгж" },
+            { value: units.length, label: "Нийт нэгж" },
+            { value: pending, label: "Хүлээгдэж буй урилга" },
+          ].map((c) => (
+            <Card key={c.label} className="cursor-pointer hover:border-primary/50" onClick={() => router.push("/admin/org")}>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-3xl tabular-nums">{c.value}</CardTitle>
+              </CardHeader>
+              <CardContent className="text-sm text-muted-foreground">{c.label}</CardContent>
+            </Card>
+          ))}
         </div>
 
-        <h2 className="text-lg font-semibold text-slate-800 mb-3">Эзэнгүй нэгжүүд</h2>
-        <ul className="space-y-2">
-          {headless.map((u) => (
-            <li key={u.id} className="bg-white rounded border border-slate-200 px-4 py-3 text-slate-900">
-              {u.name}
-            </li>
-          ))}
-          {headless.length === 0 && <p className="text-sm text-slate-500">Бүх нэгж эзэнтэй.</p>}
-        </ul>
+        <Card>
+          <CardHeader>
+            <CardTitle>Эзэнгүй нэгжүүд</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {headless.map((u) => (
+                <li key={u.id} className="rounded-md border px-4 py-3">
+                  {u.name}
+                </li>
+              ))}
+              {headless.length === 0 && (
+                <li className="text-sm text-muted-foreground">Бүх нэгж эзэнтэй.</li>
+              )}
+            </ul>
+          </CardContent>
+        </Card>
       </div>
     </main>
   );
