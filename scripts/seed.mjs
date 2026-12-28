@@ -74,8 +74,22 @@ try {
     ['report:read_self'], ['report:read_team'], ['report:read_org'], ['report:export'], ['audit:read'],
   ];
   for (const [k] of perms) {
-    await client.query('INSERT INTO permissions (key, description) VALUES ($1, $1) ON CONFLICT (key) DO NOTHING', [k]);
+    await client.query('INSERT INTO permissions (key, description) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [k, k]);
   }
+
+  // Built-in roles (must exist before permission grants below)
+  const roleDefs = [
+    ["TENANT_OWNER", "Эзэн"],
+    ["TENANT_ADMIN", "Системийн админ"],
+    ["EXECUTIVE", "Захирал"],
+    ["MANAGER", "Нэгжийн удирдлага"],
+    ["EMPLOYEE", "Ажилтан"],
+    ["OBSERVER", "Ажиглагч"],
+  ];
+  for (const [code, name] of roleDefs) {
+    await client.query("INSERT INTO roles (id, tenant_id, code, name, is_system) VALUES ($1, $2, $3, $4, true)", [randomUUID(), tenantId, code, name]);
+  }
+
   for (const code of ['TENANT_ADMIN', 'TENANT_OWNER']) {
     const r = await client.query('SELECT id FROM roles WHERE code = $1 AND tenant_id = $2', [code, tenantId]);
     for (const [k] of perms) {
@@ -100,19 +114,6 @@ try {
     for (const k of keys) {
       await client.query('INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [r.rows[0].id, k]);
     }
-  }
-
-  // Built-in roles
-  const roleDefs = [
-    ["TENANT_OWNER", "Эзэн"],
-    ["TENANT_ADMIN", "Системийн админ"],
-    ["EXECUTIVE", "Захирал"],
-    ["MANAGER", "Нэгжийн удирдлага"],
-    ["EMPLOYEE", "Ажилтан"],
-    ["OBSERVER", "Ажиглагч"],
-  ];
-  for (const [code, name] of roleDefs) {
-    await client.query("INSERT INTO roles (id, tenant_id, code, name, is_system) VALUES ($1, $2, $3, $4, true)", [randomUUID(), tenantId, code, name]);
   }
 
   // Default policy + version v1
