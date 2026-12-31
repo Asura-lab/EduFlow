@@ -58,6 +58,21 @@ function assert(cond, code, detail, note) {
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
 
+// Dev-only: the invite email lands in Mailpit (localhost:8025). Pull the temp
+// password for the given recipient so the matrix can complete accept-invite.
+async function readLatestTempPassword(to) {
+  const base = process.env.MAILPIT_URL ?? "http://localhost:8025";
+  const res = await fetch(`${base}/api/v1/messages?limit=20`);
+  const { messages = [] } = await res.json();
+  const mail = messages.find((m) => m.To?.some((t) => t.Address === to));
+  if (!mail) throw new Error(`no Mailpit message for ${to}`);
+  const full = await (await fetch(`${base}/api/v1/message/${mail.ID}`)).json();
+  const text = full.Text ?? full.Snippet ?? "";
+  const m = text.match(/Түр нууц үг: (\S+)/);
+  if (!m) throw new Error(`no temp password in mail for ${to}`);
+  return m[1];
+}
+
 // ---------------------------------------------------------------------------
 // HTTP helpers
 // ---------------------------------------------------------------------------
@@ -195,7 +210,7 @@ section("DEV02 - invite states");
   const row = listArr.find((i) => i.email === "dev02.expire@shmtk.edu.mn");
   if (row) {
     await api(tokens.admin, "DELETE", `/admin/invites/${row.id}`);
-    const acc = await api(null, "POST", "/auth/accept-invite", { token, password: PASSWORD });
+    const acc = await api(null, "POST", "/auth/accept-invite", { token, tempPassword: "WrongPass123", password: PASSWORD });
     assert(acc.status === 409 || acc.status === 404 || acc.status === 422, "DEV02", `revoked invite accepted (${acc.status})`, "revoked invite rejected");
   } else {
     fail("DEV02", "invite not found in list");
@@ -204,8 +219,10 @@ section("DEV02 - invite states");
     email: "dev02.used@shmtk.edu.mn", full_name: "DEV02b", role_codes: ["EMPLOYEE"],
   });
   const token2 = inv2.json?.invite_token ?? inv2.json?.data?.invite_token;
-  const a1 = await api(null, "POST", "/auth/accept-invite", { token: token2, password: PASSWORD });
-  const a2 = await api(null, "POST", "/auth/accept-invite", { token: token2, password: PASSWORD });
+  // Invite now emails a temp password; read it from Mailpit (dev SMTP) to complete acceptance.
+  const tempPassword = await readLatestTempPassword("dev02.used@shmtk.edu.mn");
+  const a1 = await api(null, "POST", "/auth/accept-invite", { token: token2, tempPassword, password: PASSWORD });
+  const a2 = await api(null, "POST", "/auth/accept-invite", { token: token2, tempPassword, password: PASSWORD });
   assert(a1.status === 200, "DEV02", `first accept ${a1.status}`);
   assert(a2.status === 409 || a2.status === 422 || a2.status === 404, "DEV02", `second accept ${a2.status}`, "used invite rejected");
 }
@@ -478,8 +495,9 @@ section("S09 - permission walls");
   const r2 = await api(tokens.employee, "POST", "/org/units", { name: "X", unit_type_id: "00000000-0000-0000-0000-000000000000" });
   assert(r2.status === 403 || r2.status === 404 || r2.status === 422, "S09", `employee org write ${r2.status}`);
   const r3 = await api(tokens.employee, "GET", "/org/tree");
-  // EMPLOYEE holds no org:read (glossary-and-roles.md: own work/time only) -> 403
-  assert(r3.status === 403, "S09", `employee org read ${r3.status}`, "org tree denied for employee");
+  // 2026-12-29: org tree is admin-only now (org:write). Staff see their own
+  // assignments, never the structure tree.
+  assert(r3.status === 403, "S09", `employee org read ${r3.status}`, "org tree blocked for employee");
 }
 
 section("S02 - time sources: profile, base duties, leaves, calendars, intervals");
@@ -782,6 +800,27 @@ section("S10 - org changes preview/apply");
   const pv = await api(tokens.admin, "POST", "/org/changes/preview", { version: 999999, changes: [] });
   // preview is a dry-run: no version gate, so 2xx (not 409) is the correct outcome
   assert(pv.status >= 200 && pv.status < 300, "S10", `preview stale ${pv.status}`, "preview dry-run ignores stale version");
+}
+
+// ---------------------------------------------------------------------------
+// AUDIT: write path populated by the flows above (SR-07, S07 traceability)
+// ---------------------------------------------------------------------------
+section("AUDIT - append-only log written for decisions and changes");
+{
+  const rows = await db.query(
+    "SELECT action, actor_id, actor_role, ip_address, request_id, created_at FROM audit_logs WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200",
+    [tenantId],
+  );
+  const actions = new Set(rows.rows.map((r) => r.action));
+  assert(actions.has("task.created"), "AUDIT", "no task.created row", "task creation audited");
+  assert(actions.has("approval.approve") || actions.has("approval.reject"), "AUDIT", "no approval decision row", "approval decisions audited");
+  assert(actions.has("admin.user.invited") || actions.has("org.changes_applied"), "AUDIT", "no admin/org row", "admin/org changes audited");
+  const recent = rows.rows.filter((r) => Date.now() - new Date(r.created_at).getTime() < 10 * 60 * 1000);
+  assert(recent.length > 0 && recent.every((r) => r.actor_id !== null), "AUDIT", "row without actor_id", "actor recorded");
+  assert(recent.length > 0 && recent.every((r) => r.request_id !== null), "AUDIT", "row without request_id", "request id recorded");
+  const auditApi = await api(tokens.admin, "GET", "/admin/audit-logs");
+  const auditList = Array.isArray(auditApi.json) ? auditApi.json : auditApi.json?.data;
+  assert(auditApi.status === 200 && Array.isArray(auditList) && auditList.length > 0, "AUDIT", `audit api ${auditApi.status}`, "audit API returns rows");
 }
 
 // ---------------------------------------------------------------------------

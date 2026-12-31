@@ -15,7 +15,7 @@ const sha256 = (token: string) => createHash("sha256").update(token, "utf8").dig
 export interface LoginResult {
   accessToken: string;
   refreshToken: string;
-  user: { id: string; email: string; fullName: string };
+  user: { id: string; email: string; fullName: string; mustChangePassword: boolean };
   membership: { id: string; tenantId: string; roles: string[] };
 }
 
@@ -32,7 +32,8 @@ export class AuthService {
         email: string;
         password_hash: string | null;
         full_name: string;
-      }>("SELECT id, email::text AS email, password_hash, full_name FROM users WHERE email = $1", [email]);
+        must_change_password: boolean;
+      }>("SELECT id, email::text AS email, password_hash, full_name, must_change_password FROM users WHERE email = $1", [email]);
       const user = userRes.rows[0];
       if (!user?.password_hash) {
         // Uniform error: do not reveal whether the email exists
@@ -43,13 +44,18 @@ export class AuthService {
         throw new DomainError("UNAUTHORIZED", "Имэйл эсвэл нууц үг буруу.");
       }
 
-      const mRes = await client.query<{ id: string; tenant_id: string }>(
-        "SELECT id, tenant_id FROM tenant_memberships WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1",
+      const mRes = await client.query<{ id: string; tenant_id: string; status: string }>(
+        "SELECT id, tenant_id, status::text AS status FROM tenant_memberships WHERE user_id = $1 AND status IN ('ACTIVE','INVITED') ORDER BY status LIMIT 1",
         [user.id],
       );
       const membership = mRes.rows[0];
       if (!membership) {
         throw new DomainError("FORBIDDEN", "Идэвхтэй гишүүнчлэл олдсонгүй.");
+      }
+      // INVITED members may log in only to reach the forced password change;
+      // a JWT-protected session with must_change_password=true cannot open the app.
+      if (membership.status === "INVITED" && !user.must_change_password) {
+        throw new DomainError("FORBIDDEN", "Урилга хүлээгдэж байна. Түр нууц үгээр нэвтэрч нууц үгээ үүсгээрэй.");
       }
 
       await client.query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
@@ -65,7 +71,7 @@ export class AuthService {
       return {
         accessToken,
         refreshToken,
-        user: { id: user.id, email: user.email, fullName: user.full_name },
+        user: { id: user.id, email: user.email, fullName: user.full_name, mustChangePassword: user.must_change_password },
         membership: { id: membership.id, tenantId: membership.tenant_id, roles },
       };
     } finally {
@@ -105,8 +111,8 @@ export class AuthService {
         throw new DomainError("TOKEN_EXPIRED", "Refresh token хугацаа дууссан.");
       }
 
-      const userRes = await client.query<{ email: string; full_name: string }>(
-        "SELECT email::text AS email, full_name FROM users WHERE id = $1",
+      const userRes = await client.query<{ email: string; full_name: string; must_change_password: boolean }>(
+        "SELECT email::text AS email, full_name, must_change_password FROM users WHERE id = $1",
         [session.user_id],
       );
       const user = userRes.rows[0];
@@ -134,7 +140,7 @@ export class AuthService {
       return {
         accessToken,
         refreshToken: newRefresh,
-        user: { id: session.user_id, email: user.email, fullName: user.full_name },
+        user: { id: session.user_id, email: user.email, fullName: user.full_name, mustChangePassword: user.must_change_password },
         membership: { id: membership.id, tenantId: membership.tenant_id, roles },
       };
     } catch (e) {
@@ -152,7 +158,7 @@ export class AuthService {
     );
   }
 
-  async acceptInvite(token: string, password: string): Promise<{ userId: string; tenantId: string }> {
+  async acceptInvite(token: string, tempPassword: string, password: string): Promise<{ userId: string; tenantId: string }> {
     const tokenHash = createHash("sha256").update(token, "utf8").digest("hex");
     const client = await this.pool.connect();
     try {
@@ -178,13 +184,19 @@ export class AuthService {
         throw new DomainError("INVALID_STATE_TRANSITION", "Урилга хүчингүй эсвэл аль хэдийн ашигласан.");
       }
 
-      const mRes = await client.query<{ user_id: string; status: string }>(
-        "SELECT user_id, status::text AS status FROM tenant_memberships WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+      const mRes = await client.query<{ user_id: string; status: string; password_hash: string | null }>(
+        "SELECT tm.user_id, tm.status::text AS status, u.password_hash FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.id = $1 AND tm.tenant_id = $2 FOR UPDATE",
         [invite.membership_id, invite.tenant_id],
       );
       const membership = mRes.rows[0];
       if (!membership) {
         throw new DomainError("NOT_FOUND", "Гишүүнчлэл олдсонгүй.");
+      }
+
+      // The emailed temp password proves the recipient got the email: entering it
+      // here is the acceptance act. Then the user sets their own password.
+      if (!membership.password_hash || !(await verify(membership.password_hash, tempPassword).catch(() => false))) {
+        throw new DomainError("UNAUTHORIZED", "Түр нууц үг буруу. Имэйл ирсэн түр нууц үгээ оруулна уу.");
       }
 
       const passwordHash = await hash(password, ARGON2_OPTS);
@@ -195,7 +207,7 @@ export class AuthService {
           [invite.membership_id],
         );
       }
-      await client.query("UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2", [
+      await client.query("UPDATE users SET password_hash = $1, must_change_password = false, updated_at = now() WHERE id = $2", [
         passwordHash,
         membership.user_id,
       ]);
@@ -205,6 +217,43 @@ export class AuthService {
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
       throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  // First-login password change: verify the current (temp) password, set the
+  // user's own, clear must_change_password. Requires an active session.
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      const uRes = await client.query<{ password_hash: string | null }>(
+        "SELECT password_hash FROM users WHERE id = $1",
+        [userId],
+      );
+      const user = uRes.rows[0];
+      if (!user?.password_hash) {
+        throw new DomainError("NOT_FOUND", "Хэрэглэгч олдсонгүй.");
+      }
+      const ok = await verify(user.password_hash, currentPassword).catch(() => false);
+      if (!ok) {
+        throw new DomainError("UNAUTHORIZED", "Одоогийн нууц үг буруу.");
+      }
+      const newPasswordHash = await hash(newPassword, ARGON2_OPTS);
+      await client.query("UPDATE users SET password_hash = $1, must_change_password = false, updated_at = now() WHERE id = $2", [
+        newPasswordHash,
+        userId,
+      ]);
+      // First-login activation: INVITED membership becomes ACTIVE once the user
+      // sets their own password. Also consume any pending invites.
+      await client.query(
+        "UPDATE tenant_memberships SET status = 'ACTIVE', joined_at = now(), updated_at = now() WHERE user_id = $1 AND status = 'INVITED'",
+        [userId],
+      );
+      await client.query(
+        "UPDATE membership_invites SET used_at = now() WHERE membership_id IN (SELECT id FROM tenant_memberships WHERE user_id = $1) AND used_at IS NULL AND revoked_at IS NULL",
+        [userId],
+      );
     } finally {
       client.release();
     }

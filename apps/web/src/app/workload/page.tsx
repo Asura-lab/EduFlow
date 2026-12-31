@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getAccessToken } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -31,17 +30,10 @@ interface Snapshot {
   weekly_series: WeeklySeries[];
 }
 
-const BAND_VARIANT: Record<string, "secondary" | "default" | "outline" | "destructive"> = {
-  UNDERLOADED: "secondary",
-  AVAILABLE: "outline",
-  OPTIMAL: "default",
-  WARNING: "outline",
-  OVERLOADED: "destructive",
-  NO_CAPACITY: "secondary",
-};
+import { BAND_LABEL, BAND_VARIANT } from "@/lib/labels";
 
 function pct(v: number | null): string {
-  return v === null ? "—" : `${v.toFixed(1)}%`;
+  return v === null ? "-" : `${v.toFixed(1)}%`;
 }
 
 export default function MyWorkloadPage() {
@@ -60,14 +52,14 @@ export default function MyWorkloadPage() {
   }, [router]);
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex items-center justify-between border-b px-6 py-4">
-        <h1 className="text-xl font-bold tracking-tight">EduFlow · Миний ачаалал</h1>
-        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
-          Самбар руу
-        </Button>
-      </header>
-      <div className="mx-auto max-w-3xl space-y-4 p-6">
+    <main className="min-h-screen">
+      <div className="mx-auto max-w-3xl space-y-4 p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Миний ачаалал</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Долоо хоногийн ачааллын задаргаа, оргил долоо хоног.
+          </p>
+        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!snap && !error && <p className="text-sm text-muted-foreground">Ачааллаж байна...</p>}
         {snap && (
@@ -75,13 +67,13 @@ export default function MyWorkloadPage() {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium text-muted-foreground">
-                  Оргодолын долоо хоног
+                  Оргил долоо хоног
                 </CardTitle>
-                <Badge variant={BAND_VARIANT[snap.band] ?? "secondary"}>{snap.band}</Badge>
+                <Badge variant={BAND_VARIANT[snap.band] ?? "secondary"}>{BAND_LABEL[snap.band] ?? snap.band}</Badge>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold tracking-tight">
-                  {snap.peak_week_start ?? "—"} · {pct(snap.peak_week_projected_pct)}
+                <div className="text-2xl font-semibold tracking-tight tabular-nums">
+                  {snap.peak_week_start ?? "-"} · {pct(snap.peak_week_projected_pct)}
                 </div>
               </CardContent>
             </Card>
@@ -100,11 +92,11 @@ export default function MyWorkloadPage() {
                   <TableBody>
                     {snap.weekly_series.map((w) => (
                       <TableRow key={w.period_start}>
-                        <TableCell className="font-medium">{w.period_start}</TableCell>
-                        <TableCell>{w.capacity_hours}</TableCell>
-                        <TableCell>{pct(w.active_pct)}</TableCell>
-                        <TableCell>{pct(w.reserved_pct)}</TableCell>
-                        <TableCell className={(w.projected_pct ?? 0) >= 100 ? "font-semibold text-destructive" : "font-semibold"}>
+                        <TableCell className="font-medium tabular-nums">{w.period_start}</TableCell>
+                        <TableCell className="tabular-nums">{w.capacity_hours}</TableCell>
+                        <TableCell className="tabular-nums">{pct(w.active_pct)}</TableCell>
+                        <TableCell className="tabular-nums">{pct(w.reserved_pct)}</TableCell>
+                        <TableCell className={(w.projected_pct ?? 0) >= 100 ? "font-semibold tabular-nums text-destructive" : "font-semibold tabular-nums"}>
                           {pct(w.projected_pct)}
                         </TableCell>
                       </TableRow>

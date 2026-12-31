@@ -45,17 +45,10 @@ interface MemberOption {
   email: string;
 }
 
-const BAND_VARIANT: Record<string, "secondary" | "default" | "outline" | "destructive"> = {
-  UNDERLOADED: "secondary",
-  AVAILABLE: "outline",
-  OPTIMAL: "default",
-  WARNING: "outline",
-  OVERLOADED: "destructive",
-  NO_CAPACITY: "secondary",
-};
+import { BAND_LABEL, BAND_VARIANT } from "@/lib/labels";
 
 function pct(v: number | null): string {
-  return v === null ? "—" : `${v.toFixed(1)}%`;
+  return v === null ? "-" : `${v.toFixed(1)}%`;
 }
 
 export default function NewTaskPage() {
@@ -124,14 +117,14 @@ export default function NewTaskPage() {
   const overloaded = (preview?.peak_week_projected_pct ?? 0) >= 100;
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex items-center justify-between border-b px-6 py-4">
-        <h1 className="text-xl font-bold tracking-tight">EduFlow · Даалгавар өгөх</h1>
-        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
-          Самбар руу
-        </Button>
-      </header>
-      <div className="mx-auto max-w-2xl space-y-4 p-6">
+    <main className="min-h-screen">
+      <div className="mx-auto max-w-2xl space-y-4 p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Даалгавар өгөх</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Ачааллыг урьдчилан шалгаж, шууд удирдлагаар батлуулна.
+          </p>
+        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {done && (
           <p className="text-sm text-emerald-600">Даалгавар {done} батлах хүсэлт болгон илгээгдлээ.</p>
@@ -150,7 +143,7 @@ export default function NewTaskPage() {
                 <Label>Хариуцагч</Label>
                 <Select required value={targetId} onValueChange={setTargetId}>
                   <SelectTrigger>
-                    <SelectValue placeholder="— Сонгох —" />
+                    <SelectValue placeholder="Сонгох" />
                   </SelectTrigger>
                   <SelectContent>
                     {members.map((m) => (
@@ -163,7 +156,7 @@ export default function NewTaskPage() {
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-2">
-                  <Label htmlFor="due">Дуусах</Label>
+                  <Label htmlFor="due">Дуусах огноо</Label>
                   <Input
                     id="due"
                     required
@@ -173,7 +166,7 @@ export default function NewTaskPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="hours">Цаг</Label>
+                  <Label htmlFor="hours">Төлөвлөсөн цаг</Label>
                   <Input
                     id="hours"
                     required
@@ -185,16 +178,16 @@ export default function NewTaskPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Нөлөөлөл</Label>
+                  <Label>Чухал байдал</Label>
                   <Select value={priority} onValueChange={setPriority}>
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="LOW">LOW</SelectItem>
-                      <SelectItem value="MEDIUM">MEDIUM</SelectItem>
-                      <SelectItem value="HIGH">HIGH</SelectItem>
-                      <SelectItem value="CRITICAL">CRITICAL</SelectItem>
+                      <SelectItem value="LOW">Бага</SelectItem>
+                      <SelectItem value="MEDIUM">Дунд</SelectItem>
+                      <SelectItem value="HIGH">Өндөр</SelectItem>
+                      <SelectItem value="CRITICAL">Асар өндөр</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -206,16 +199,16 @@ export default function NewTaskPage() {
                 disabled={!targetId || !hours || !dueAt}
                 className="w-full"
               >
-                Ачааллын урьдчилан харах
+                Ачааллыг урьдчилан харах
               </Button>
 
               {preview && (
                 <div className={`rounded-md border p-3 ${overloaded ? "border-destructive/50 bg-destructive/5" : "bg-muted/40"}`}>
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-sm font-medium">
-                      Оргодол: {preview.peak_week_start} · {pct(preview.peak_week_projected_pct)}
+                      Оргил долоо хоног: {preview.peak_week_start} · {pct(preview.peak_week_projected_pct)}
                     </span>
-                    <Badge variant={BAND_VARIANT[preview.band] ?? "secondary"}>{preview.band}</Badge>
+                    <Badge variant={BAND_VARIANT[preview.band] ?? "secondary"}>{BAND_LABEL[preview.band] ?? preview.band}</Badge>
                   </div>
                   {overloaded && (
                     <p className="mb-2 text-xs text-destructive">

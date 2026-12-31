@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import OrgChart from "@/components/OrgChart";
 
 interface OrgUnit {
   id: string;
@@ -23,6 +24,7 @@ interface OrgUnit {
   name: string;
   type_name: string;
   head_name: string | null;
+  head_title?: string | null;
 }
 interface UnitType {
   id: string;
@@ -102,7 +104,16 @@ export default function AdminOrgPage() {
       router.push("/login");
       return;
     }
-    reload();
+    // Admin surface: non-admins get bounced before the API 403s.
+    api<{ permissions: string[] }>("/auth/me")
+      .then((me) => {
+        if (!me.permissions.includes("admin:users")) {
+          router.push("/dashboard");
+          return;
+        }
+        reload();
+      })
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -290,15 +301,15 @@ export default function AdminOrgPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex items-center justify-between border-b px-6 py-4">
-        <h1 className="text-xl font-bold tracking-tight">EduFlow · Бүтцийн редактор</h1>
-        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
-          Самбар руу
-        </Button>
-      </header>
-      <div className="mx-auto grid max-w-7xl grid-cols-2 gap-6 p-6">
-        <section className="col-span-2">
+    <main className="min-h-screen">
+      <div className="mx-auto max-w-7xl space-y-6 p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Бүтцийн редактор</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Нэгж, албан тушаал, ажлын бүлгийг удирдана.
+          </p>
+        </div>
+        <section>
           <Card>
             <CardHeader>
               <CardTitle>Ажлын бүлэг, комисс</CardTitle>
@@ -315,7 +326,7 @@ export default function AdminOrgPage() {
                       <Badge variant="outline">{g.lifespan_type}</Badge>
                       {g.chair_name && <span className="text-sm text-muted-foreground">· дарга: {g.chair_name}</span>}
                       <span className="text-xs text-muted-foreground">· {g.member_count} гишүүн</span>
-                      {g.end_date && <span className="text-xs text-muted-foreground">· дуусах: {g.end_date}</span>}
+                      {g.end_date && <span className="text-xs text-muted-foreground">· дуусах: {new Date(g.end_date).toLocaleDateString("mn-MN")}</span>}
                     </div>
                     <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => archiveGroup(g.id)}>
                       Архивлах
@@ -330,37 +341,9 @@ export default function AdminOrgPage() {
 
         <section>
           <Card>
-            <CardHeader>
-              <CardTitle>Бүтэц</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
-              {notice && <p className="mb-2 text-sm text-emerald-600">{notice}</p>}
-              <ul className="space-y-2">
-                {units.map((u) => (
-                  <li key={u.id} className="rounded-md border px-4 py-3" style={{ marginLeft: u.parent_id ? 24 : 0 }}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <span className="font-medium">{u.name}</span>
-                        <span className="ml-2 text-xs text-muted-foreground">{u.type_name}</span>
-                        {u.head_name && <span className="ml-2 text-sm text-muted-foreground">· {u.head_name}</span>}
-                      </div>
-                      <Select value={u.parent_id ?? "__root__"} onValueChange={(v) => moveUnit(u.id, v === "__root__" ? null : v)}>
-                        <SelectTrigger className="h-8 w-44 text-xs">
-                          <SelectValue placeholder="(үндсэн нэгж)" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__root__">(үндсэн нэгж)</SelectItem>
-                          {units.filter((p) => p.id !== u.id).map((p) => (
-                            <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
+            {error && <p className="mb-2 text-sm text-destructive">{error}</p>}
+            {notice && <p className="mb-2 text-sm text-emerald-600">{notice}</p>}
+            <OrgChart units={units} />
           </Card>
         </section>
 
@@ -559,7 +542,7 @@ export default function AdminOrgPage() {
                   <li key={l.id} className="flex items-center justify-between rounded-md border px-4 py-3">
                     <div>
                       <span className="text-sm">{l.group_a_name} ↔ {l.group_b_name}</span>
-                      <span className="ml-2 text-xs text-muted-foreground">{l.valid_from} - {l.valid_to ?? "өнөөдөр"}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">{new Date(l.valid_from).toLocaleDateString("mn-MN")} - {l.valid_to ? new Date(l.valid_to).toLocaleDateString("mn-MN") : "өнөөдөр"}</span>
                     </div>
                     {!l.valid_to && (
                       <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => closeGroupLink(l.id)}>

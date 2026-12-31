@@ -14,7 +14,13 @@ const refreshSchema = z.object({ refreshToken: z.string().min(32).max(256).optio
 
 const acceptInviteSchema = z.object({
   token: z.string().min(32).max(256),
+  tempPassword: z.string().min(8).max(128),
   password: z.string().min(8).max(128),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(8).max(128),
+  newPassword: z.string().min(8).max(128),
 });
 
 // Refresh token travels in an HttpOnly cookie; body fallback only for non-browser clients
@@ -25,10 +31,14 @@ function readRefreshCookie(req: AuthenticatedRequest): string | null {
   return match?.[1] ? decodeURIComponent(match[1]) : null;
 }
 
+// Path=/api/v1/auth: the web client calls /api/v1/auth/refresh; a Path=/auth cookie never matches it.
+// Secure dropped on HTTP dev (localhost): browsers refuse Secure cookies over plain HTTP, so refresh
+// never round-trips there. Set COOKIE_SECURE=true in production behind HTTPS.
+const secureCookies = process.env.COOKIE_SECURE === "true";
 const REFRESH_COOKIE = (token: string) =>
-  `refresh_token=${encodeURIComponent(token)}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 24 * 60 * 60}`;
+  `refresh_token=${encodeURIComponent(token)}; Path=/api/v1/auth; HttpOnly; SameSite=Lax;${secureCookies ? " Secure;" : ""} Max-Age=${30 * 24 * 60 * 60}`;
 
-const CLEAR_REFRESH_COOKIE = "refresh_token=; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+const CLEAR_REFRESH_COOKIE = `refresh_token=; Path=/api/v1/auth; HttpOnly; SameSite=Lax;${secureCookies ? " Secure;" : ""} Max-Age=0`;
 
 @Controller("auth")
 export class AuthController {
@@ -84,8 +94,22 @@ export class AuthController {
         issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
       });
     }
-    const result = await this.auth.acceptInvite(parsed.data.token, parsed.data.password);
+    const result = await this.auth.acceptInvite(parsed.data.token, parsed.data.tempPassword, parsed.data.password);
     return { data: { success: true, userId: result.userId, tenantId: result.tenantId } };
+  }
+
+  @Post("change-password")
+  @HttpCode(200)
+  @UseGuards(JwtGuard)
+  async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown) {
+    const parsed = changePasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new DomainError("VALIDATION_ERROR", "Оролтын формат буруу.", {
+        issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
+      });
+    }
+    await this.auth.changePassword(req.user.sub, parsed.data.currentPassword, parsed.data.newPassword);
+    return { data: { success: true } };
   }
 
   @Get("me")

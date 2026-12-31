@@ -8,7 +8,22 @@
 
 Энэ систем байгууллагын дотоод мэдээлэл: хүний бүтэц, харьяалал, ачаалал, ажлын үр дүн, зарим тохиолдолд нууц гомдол дамжуулна. Аюулгүй байдал нь функцийн шаардлагаас доошгүй түвшинд байна. Бүх шийдвэр default-deny, эрхгүй хандалт 404/403, нууц мэдээлэл шифрлэгдсэн, аудит лог бүрэн бүтэн байх ёстой. Дэлгэрэнгүй дүрэм, STRIDE загвар, SR-01–SR-15 шалгуурыг [Аюулгүй байдал, эрхийн хяналт ба нийцэл](docs/03-architecture/security-and-compliance.md)-ээс харна. Аюулгүй байдлын шаардлага хангагдахгүй бол системийг нэвтрүүлэхгүй.
 
-ШМТК-ийн багш, ажилтанд ажил хуваарилахын өмнө сул цагийг шалгаж, шийдвэрийг бүртгэн, хүлээн авсан үр дүн хүртэл хянана. Энэ хавтас хөгжүүлэлтийн шаардлага, загвар агуулна. Програм хараахан хэрэгжээгүй.
+ШМТК-ийн багш, ажилтанд ажил хуваарилахын өмнө сул цагийг шалгаж, шийдвэрийг бүртгэн, хүлээн авсан үр дүн хүртэл хянана. S01–S10 хүрээний API (NestJS), web (Next.js), PostgreSQL 16 RLS схем хэрэгжсэн. Dev орчник `docker-compose.yml`, prod орчник `docker-compose.prod.yml` (Caddy + HTTPS).
+
+## Deploy (prod)
+
+```powershell
+copy .env.prod.example .env.prod
+# .env.prod дээр JWT_SECRET, POSTGRES_PASSWORD, S3_SECRET_KEY, SITE_ADDRESS-ыг бөглөнө.
+# Нууц үүсгэх: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec postgres psql -U eduflow -d eduflow_prod -c "SELECT 1"
+```
+
+- Migration + цэвэр tenant: `DATABASE_URL`-ыг prod DB рүү зааж `node scripts/migrate.mjs`, дараа нь `node scripts/seed.mjs` (admin invite token нэг удаа хэвлэгдэнэ).
+- API нь `app_user` connection-оор ажиллах ёстой (RLS fail-closed); owner буюу superuser ээр холбогдвол RLS тойрно. `DATABASE_URL`-д `app_user` credentials ашиглана.
+- Backup: `scripts/backup-db.sh`-г cron-д (өдөр бүр) ажиллуулна; `BACKUP_DIR`, `KEEP_DAYS` env.
+- API `NODE_ENV=production` үед 32+ тэмдэгтийн, placeholder бус `JWT_SECRET`-гүй бол эхлэхгүй.
 
 ## Хөгжүүлэлтийн суурь хувилбар 2.1 · 2026-12-25
 

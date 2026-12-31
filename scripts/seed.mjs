@@ -42,12 +42,44 @@ const DEFAULT_APPROVAL_CONFIG = {
   max_escalations: 2,
 };
 
+// Non-admin role permissions. Exported by convention only; the tenant that
+// already exists gets these reconciled on every seed run.
+const ROLE_PERMS = {
+  EXECUTIVE: ['org:read', 'task:create', 'task:cancel', 'workload:read_self', 'workload:read_org',
+    'report:read_self', 'report:read_org'],
+  MANAGER: ['org:read', 'task:create', 'task:cancel', 'task:update_progress', 'task:close',
+    'approval:read_inbox', 'approval:decide', 'workload:read_self', 'workload:read_team',
+    'report:read_self', 'report:read_team', 'duty:read', 'duty:write', 'leave:read',
+    'leave:write', 'leave:approve'],
+  EMPLOYEE: ['task:create', 'task:update_progress', 'approval:delegate_self',
+    'workload:read_self', 'report:read_self', 'duty:read', 'duty:write', 'leave:read',
+    'leave:write'],
+  OBSERVER: ['workload:read_self'],
+};
+
+async function reconcileRolePermissions(client) {
+  const tenant = (await client.query("SELECT id FROM tenants LIMIT 1")).rows[0];
+  for (const [code, keys] of Object.entries(ROLE_PERMS)) {
+    const role = (await client.query("SELECT id FROM roles WHERE code = $1 AND tenant_id = $2", [code, tenant.id])).rows[0];
+    if (!role) continue;
+    for (const k of keys) {
+      await client.query(
+        "INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        [role.id, k],
+      );
+    }
+  }
+}
+
 try {
   await client.query("BEGIN");
 
   const existing = await client.query("SELECT id FROM tenants LIMIT 1");
   if (existing.rows.length > 0) {
-    console.log("seed already applied, skipping");
+    // Reconcile role permissions even when the tenant already exists, so seed
+    // updates (e.g. OBSERVER grant) reach databases seeded by an older seed.mjs.
+    await reconcileRolePermissions(client);
+    console.log("seed already applied; role permissions reconciled");
     await client.query("COMMIT");
     process.exit(0);
   }
@@ -99,19 +131,7 @@ try {
 
   // Manager: inbox + decide + team workload; Employee: self-service basics
   // (glossary-and-roles.md: manager distributes/decides, employee self + requests).
-  const rolePerms = {
-    EXECUTIVE: ['org:read', 'task:create', 'task:cancel', 'workload:read_self', 'workload:read_org',
-      'report:read_self', 'report:read_org'],
-    MANAGER: ['org:read', 'task:create', 'task:cancel', 'task:update_progress', 'task:close',
-      'approval:read_inbox', 'approval:decide', 'workload:read_self', 'workload:read_team',
-      'report:read_self', 'report:read_team', 'duty:read', 'duty:write', 'leave:read',
-      'leave:write', 'leave:approve'],
-    EMPLOYEE: ['task:create', 'task:update_progress', 'approval:delegate_self',
-      'workload:read_self', 'report:read_self', 'duty:read', 'duty:write', 'leave:read',
-      'leave:write'],
-    OBSERVER: ['org:read', 'workload:read_self'],
-  };
-  for (const [code, keys] of Object.entries(rolePerms)) {
+  for (const [code, keys] of Object.entries(ROLE_PERMS)) {
     const r = await client.query('SELECT id FROM roles WHERE code = $1 AND tenant_id = $2', [code, tenantId]);
     for (const k of keys) {
       await client.query('INSERT INTO role_permissions (role_id, permission_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [r.rows[0].id, k]);

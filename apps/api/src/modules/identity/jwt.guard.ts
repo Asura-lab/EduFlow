@@ -44,13 +44,19 @@ export class JwtGuard implements CanActivate {
     if (!payload) {
       throw new DomainError("TOKEN_EXPIRED", "Token хүчингүй эсвэл хугацаа дууссан.");
     }
-    // Membership must still be ACTIVE (suspension/deactivation takes effect immediately)
-    const { rows } = await this.pool.query<{ status: string }>(
-      "SELECT status::text AS status FROM tenant_memberships WHERE id = $1 AND tenant_id = $2",
+    // Membership must still be ACTIVE (suspension/deactivation takes effect immediately).
+    // INVITED members with must_change_password=true may only reach the forced
+    // password change; every other route is denied until they activate.
+    const { rows } = await this.pool.query<{ status: string; must_change_password: boolean }>(
+      "SELECT tm.status::text AS status, u.must_change_password FROM tenant_memberships tm JOIN users u ON u.id = tm.user_id WHERE tm.id = $1 AND tm.tenant_id = $2",
       [payload.membershipId, payload.tenantId],
     );
-    if (rows[0]?.status !== "ACTIVE") {
+    const membership = rows[0];
+    if (!membership || (membership.status !== "ACTIVE" && !(membership.status === "INVITED" && membership.must_change_password))) {
       throw new DomainError("FORBIDDEN", "Гишүүнчлэл идэвхгүй байна.");
+    }
+    if (membership.status === "INVITED" && required && required.length > 0) {
+      throw new DomainError("FORBIDDEN", "Эхлээд өөрийн нууц үгээ үүсгэнэ үү.");
     }
     req.user = payload;
 

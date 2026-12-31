@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, X } from "lucide-react";
+import { Check, ClipboardCheck, X } from "lucide-react";
 import { api, getAccessToken, ApiError } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,13 @@ const PRIORITY_VARIANT: Record<string, "secondary" | "default" | "outline" | "de
   CRITICAL: "destructive",
 };
 
+const PRIORITY_LABEL: Record<string, string> = {
+  LOW: "Бага",
+  MEDIUM: "Дунд",
+  HIGH: "Өндөр",
+  CRITICAL: "Асар өндөр",
+};
+
 export default function ApprovalsPage() {
   const router = useRouter();
   const [rows, setRows] = useState<InboxRow[]>([]);
@@ -63,7 +70,15 @@ export default function ApprovalsPage() {
         body: { action_type, version: 1, reason: reason[row.step_id] || undefined },
       });
       setRows((prev) => prev.filter((r) => r.step_id !== row.step_id));
-      setNotice(`${row.task_code ?? row.subject_kind}: ${action_type} амжилттай.`);
+      const actionLabel: Record<string, string> = {
+        APPROVE: "Зөвшөөрлөө",
+        REJECT: "Татгалзлаа",
+        ACKNOWLEDGE_DISPATCH: "Хүлээн авлаа",
+        DELEGATE: "Шилжүүллээ",
+        COUNTER_PROPOSE: "Өөрчлөлт санал болголоо",
+        REQUEST_ADJUSTMENT: "Өөрчлөлт хүслээ",
+      };
+      setNotice(`${row.task_code ?? row.subject_kind}: ${actionLabel[action_type] ?? action_type}.`);
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "OVERLOAD_REASON_REQUIRED") {
@@ -82,18 +97,24 @@ export default function ApprovalsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex items-center justify-between border-b px-6 py-4">
-        <h1 className="text-xl font-bold tracking-tight">EduFlow · Батлах хүсэлтүүд</h1>
-        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
-          Самбар руу
-        </Button>
-      </header>
-      <div className="mx-auto max-w-4xl space-y-3 p-6">
+    <main className="min-h-screen">
+      <div className="mx-auto max-w-4xl space-y-4 p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Батлах хүсэлтүүд</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Танд хуваарилагдсан батлах алхмууд.
+          </p>
+        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {notice && <p className="text-sm text-emerald-600">{notice}</p>}
         {rows.length === 0 && !error && (
-          <p className="text-sm text-muted-foreground">Хүлээгдэж буй хүсэлт байхгүй.</p>
+          <Card>
+            <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
+              <ClipboardCheck className="h-8 w-8 text-muted-foreground/50" />
+              <p className="text-sm font-medium">Хүлээгдэж буй хүсэлт байхгүй</p>
+              <p className="text-sm text-muted-foreground">Шинэ хүсэлт ирэхэд энд харагдана.</p>
+            </CardContent>
+          </Card>
         )}
         {rows.map((row) => {
           const isDirective = row.assignment_kind === "DIRECTIVE";
@@ -107,7 +128,7 @@ export default function ApprovalsPage() {
                       {row.task_code && <span className="text-xs text-muted-foreground">{row.task_code}</span>}
                       {row.task_priority && (
                         <Badge variant={PRIORITY_VARIANT[row.task_priority] ?? "secondary"}>
-                          {row.task_priority}
+                          {PRIORITY_LABEL[row.task_priority] ?? row.task_priority}
                         </Badge>
                       )}
                       <Badge variant={isDirective ? "destructive" : "secondary"}>

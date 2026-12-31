@@ -1,0 +1,133 @@
+# Production compose: separate DB/volume/env from dev (docker-compose.yml).
+# Copy .env.prod.example to .env.prod, fill in random secrets, then:
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Nothing except Caddy is published on the host. API and web talk only on the
+# internal compose network (web proxies /api/v1 to api:3000).
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: eduflow-prod-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-eduflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:-eduflow_prod}
+    volumes:
+      - eduflow_prod_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-eduflow} -d ${POSTGRES_DB:-eduflow_prod}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: eduflow-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - eduflow_prod_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: eduflow-prod-caddy
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - eduflow_prod_caddy:/data
+      - eduflow_prod_caddy_config:/config
+    depends_on:
+      api:
+        condition: service_started
+      web:
+        condition: service_started
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: eduflow-prod-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-eduflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-eduflow_prod}
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env.prod (32+ random chars)}
+      COOKIE_SECURE: "true"
+      APP_PORT: "3000"
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-eduflow}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY must be set in .env.prod}
+      S3_BUCKET: ${S3_BUCKET:-eduflow}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "3000"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:3000
+    container_name: eduflow-prod-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:3000
+    depends_on:
+      - api
+    expose:
+      - "5000"
+
+  minio:
+    image: elestio/minio:latest
+    container_name: eduflow-prod-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-eduflow}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?S3_SECRET_KEY must be set in .env.prod}
+    volumes:
+      - eduflow_prod_minio:/data
+    expose:
+      - "9000"
+      - "9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: eduflow-prod-mailpit
+    restart: unless-stopped
+    volumes:
+      - eduflow_prod_mailpit:/data
+    expose:
+      - "1025"
+      - "8025"
+
+volumes:
+  eduflow_prod_pg:
+  eduflow_prod_redis:
+  eduflow_prod_minio:
+  eduflow_prod_mailpit:
+  eduflow_prod_caddy:
+  eduflow_prod_caddy_config:

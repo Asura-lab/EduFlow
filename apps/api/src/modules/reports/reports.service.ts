@@ -38,7 +38,7 @@ export class ReportsService {
     }
     // Default: own report. Team/org scope may pass another membership or unit.
     const targetMembershipId = input.membershipId ?? membershipId;
-    if (input.membershipId && input.membershipId !== membershipId) {
+    if ((input.membershipId && input.membershipId !== membershipId) || input.unitId) {
       await this.assertCanViewOther(req, input);
     }
 
@@ -50,6 +50,28 @@ export class ReportsService {
     const isOrgViewer = req.user.roles.some((r) => ["EXECUTIVE", "TENANT_ADMIN", "TENANT_OWNER"].includes(r));
     if (input.unitId && !isOrgViewer) throw new DomainError("FORBIDDEN", "Нэгжийн тайланг эрхлэгч үзнэ.");
     if (!isTeamViewer) throw new DomainError("FORBIDDEN", "Харьяаны тайланг удирдлага үзнэ.");
+    // Role alone is not enough: a manager may only view their own reporting subtree,
+    // not arbitrary memberships. Executives/admins see the whole tenant.
+    if (!isOrgViewer && input.membershipId) {
+      const { tenantId, membershipId } = req.user;
+      await this.tenantContext.runInTenant(tenantId, async (c) => {
+        const { rows } = await c.query(
+          `WITH RECURSIVE subtree AS (
+             SELECT manager_membership_id AS m FROM reporting_lines
+              WHERE tenant_id = $1 AND subordinate_membership_id = $2 AND effective_to IS NULL
+             UNION ALL
+             SELECT rl.manager_membership_id FROM reporting_lines rl
+              JOIN subtree s ON rl.subordinate_membership_id = s.m
+              WHERE rl.tenant_id = $1 AND rl.effective_to IS NULL
+           )
+           SELECT 1 FROM subtree WHERE m = $3 LIMIT 1`,
+          [tenantId, input.membershipId, membershipId],
+        );
+        if (rows.length === 0) {
+          throw new DomainError("FORBIDDEN", "Зөвхөн харьяаны ажилтны тайланг үзнэ.");
+        }
+      });
+    }
   }
 
   private async buildReport(

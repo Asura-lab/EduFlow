@@ -62,15 +62,69 @@
 
 ## 5. Хэрэглээнд гаргах (dev / prod тусдаа)
 
-- [ ] 5.1 Орчны тусгаарлалт: dev, prod хоёр тусдаа орчин
+- [~] 5.1 Орчны тусгаарлалт: dev, prod хоёр тусдаа орчин
   - Хийх: docker-compose.prod.yml (эсвэл тусдаа VPS/кластер), тусдаа DB (eduflow_dev / eduflow_prod), тусдаа Redis/MinIO/Mailpit (prod-д бодит SMTP+S3), тусдаа .env (JWT_SECRET, DB credentials хоёр орчинд өөр), dev-д seed/E2E test data, prod-д цэвэр tenant
   - Батлах: dev орчинд E2E матриц ажиллана; prod-д seed/test data байхгүй; хоёр орчны портын хаяг, домэйн тусдаа
-- [ ] 5.2 Prod deploy: HTTPS + reverse proxy + backup
-  - Хийх: Caddy/Nginx (auto HTTPS), API :3000 + Web :3001 proxy, DB өдөр тусам backup (pg_dump cron), нууц мэдээлэл .env (git-д орохгүй), README-д deploy заавар
+  - ХИЙСЭН 2026-12-30: docker-compose.prod.yml (тусдаа container/volume, зөвхөн Caddy 80/443 нийтэд нээлттэй, API/web зөвхөн дотоод сүлжээ), .env.prod.example (secret-ууд `${VAR:?}` шаардлага), apps/web/Dockerfile (non-root), next.config.ts `API_INTERNAL_URL` env. Config validate PASS. **Үлдсэн: бодит сервер дээр босгож, prod-д migrate+seed гүйлгэх.**
+- [~] 5.2 Prod deploy: HTTPS + reverse proxy + backup
   - Батлах: https://<домэйн> дээр login → task → approve урсгал ажиллана; backup file сэргээгдэж үзсэн
-- [ ] 5.3 Prod аюулгүй байдлын эхний шалгалт
-  - Хийх: JWT_SECRET 32+ random byte, CORS зөвхөн prod домэйн, rate limit (login), RLS prod DB-д идэвх эсэхийг шалгах, admin invite token-г prod-д нэг удаа үүсгэх
+  - ХИЙСЭН 2026-12-30: Caddyfile (auto HTTPS, /api/* → api:3000, бусад → web:5000, HSTS/XFO/XCTO), scripts/backup-db.sh (pg_dump|gzip + gzip -t + 14 хоногийн хадгалалт), README deploy хэсэг. **Үлдсэн: VPS дээр босгож, restore туршиж баталгаажуулах.**
+- [~] 5.3 Prod аюулгүй байдлын эхний шалгалт
   - Батлах: /admin эрхгүй 403, хуучин token 401, audit log prod-д бичигдэж байна
+  - ХИЙСЭН 2026-12-30: `NODE_ENV=production` үед JWT_SECRET <32 тэмдэгт эсвэл placeholder байвал API эхлэхгүй; `COOKIE_SECURE=true` prod compose-д; **audit WRITE path бүрэн нэмэгдэв** (AuditService, same-transaction): task create/submit/update/cancel/progress/checklist/review/handover, approval decide/respondCounter, admin invite/update/cancelInvite, org.changes_applied, workload leave/base-duty/interval. Request ALS интерцептор (actorRole, IP, UUID request_id onRequest hook). AUDIT section матрицад: 86/86 PASS, RLS 3/3 PASS. **Үлдсэн: prod орчинд шалгах.**
+
+## 6. UI/UX бүрэн дахин зохион байгуулалт + мобайл апп (2026-12-31)
+
+Суурь: `docs/04-ux/design-direction.md` (дизайны чиглэл), `docs/04-ux/ui-wireframes-and-screens.md`.
+Зарчим: **web нь үндсэн бүтээгдэхүүн хэвээр**; мобайл бол тусдаа native companion апп. Хоёулаа ижил дизайн токен + ижил NestJS API-г хэрэглэнэ. Вэбын дизайныг мобайлд тааруулах гэж алдагдуулахгүй. Домэйн логик (SR-14, policy, workload тооцоо) өөрчлөхгүй.
+
+- [ ] 6.1 UI/UX шалгалтын олдворууд (2026-12-31)
+  - Хийх:
+    - `AppShell.tsx` `/admin` exact match (засагдсан 12-31, баталгаажсан: /admin/org дээр зөвхөн Бүтэц идэвхтэй)
+    - admin dashboard 390px overflow (`min-w-0` 2 картад, засагдсан 12-31)
+    - `/admin/org` бүлгийн огноо mn-MN формат (засагдсан 12-31)
+    - Gantt chip `min-width 76px` (засагдсан 12-31)
+    - `apps/web/src/app/icon.png` favicon (нэмэгдсэн 12-31)
+    - **Үлдсэн (6.4-т орох):** `/workload/heatmap` snapshot таблицад бичилт алга → 4 долоо хоногийн хүснэгт хоосон. Task submit-д snapshot бичих эсвэл heatmap-ыг шууд тооцоолох
+    - **Үлдсэн (6.2-т орох):** гейтүүдийн `11px`/`10px` hardcode (AppShell 71/94/129/156, dashboard 189/212) → токен болгох
+    - **Үлдсэн (6.6-т орох):** em-dash `—` dashboard:46,150 + org:365 (гейт анхааруулга)
+  - Батлах: шалгалтын бүх олдвор хаагдсан, гейтүүд PASS
+
+- [ ] 6.2 Дизайн систем суурь (токен нэг эх үүсвэр)
+  - Хийх:
+    - `packages/design-tokens/` (JSON): өнгө (Норм-хөх, Цаас, Бэх, шарал `0.72 0.16 70`, улаан, ногоон `0.55 0.11 158`), band hatch хээ, зай, радиус, фонт гурвал (Onest display / Golos Text body / Geist Mono data — Cyrillic Ө/Ү шалгах; байхгүй бол Inter бууна). `globals.css` + ирээдүйн мобайл апп хоёулаа энэ файлыг уншина
+    - `apps/web/src/lib/labels.ts`: band-ийг тоо + шошго + хээ болгох (дан өнгө хоригтой, WCAG)
+    - shadcn/ui бүрэлдэхүүн хэсгүүдийн бүрэн бүртгэл + жишээ хуудас (товчоо/карт/хүснэгт/select/modal)
+  - Батлах: contrast gate PASS (light + dark), `validate_tokens` PASS, Cyrillic глиф хоёр сэдэвт зөв, hardcode 11px/10px алга (6.1)
+
+- [ ] 6.3 Навигация шинэчлэл
+  - Хийх:
+    - Desktop: sidebar дахин зохион байгуулалт (Самбар / Батлах / Миний ачаалал / Тохиргоо + Удирдлага бүлэг хэвээр, эрхээр шүүнэ; идэвхтэй төлөв зөвхөн нэг — 6.1)
+    - Web mobile (< 768px): дээд icon бар → доод tab bar (Самбар / Батлах / Ажил / Өгсөн / Цэс, PRD §4), safe-area padding, /approvals modal шийдвэр
+  - Батлах: 1440 + 390 дээр бүх хуудас overflow 0, идэвхтэй tab зөв, focus ring харагдана
+
+- [ ] 6.4 Бүх хуудсыг дахин зохион байгуулах
+  - Хийх:
+    - `/dashboard`: ролийн самбар (admin: stats/audit/heatmap; ажилтан: өөрийн сүлжээ). `EmployeeHome` Gantt → норм-цагийн сүлжээ (өнөөдөр тэмдэг, саатал улаан)
+    - `/approvals`: master-detail (жагсаалт зүүн + шийдвэрийн карт баруун) + stacked bar + шатны тэмдэг (1/1, 1/2); ТУШААЛ/ХҮСЭЛТ ялгаа хэвээр (ТУШААЛ дээр Татгалзах товчгүй)
+    - `/tasks/new`: урьдчилан харахыг сүлжээгээр (хүн бүрийн нөөц жишээ), илгээх явц
+    - `/workload` (signature): норм-цагийн сүлжээ — хүн × долоо хоног, нүдэнд `%` + нимгэн stacked bar (Идэвхтэй/Хүлээгдэж/Илгээгдсэн), 100%+ улаан налуу зураастай + `!`, нүд дархад тайлбар drawer (тухайн долоо хоногийн ажил + суурь үүрэг). Даргын харагдац хүн бүрийн мөр; heatmap snapshot бичилтийг хамт засаж (6.1)
+    - `/admin`, `/admin/org`, `/settings`, `/login`, `/invite`, `/change-password`: толгойн хэв (гарчиг + тайлбар + үндсэн үйлдэл), хоосон/алдааны төлөв нэг жишиг, мастер-детайль бүтцийн редактор
+  - Батлах: Доржийн жишээ 64.3/82.4/109.0 гурван давхарга нүдэнд зөв; 10 батлах хүсэлтийг хуудас солихгүй шийдэх; ADR/policy дүрэм зөрчөөгүй; 390px overflow 0
+
+- [ ] 6.5 Мобайл companion апп (Expo React Native)
+  - Хийх:
+    - `apps/mobile/` scaffold (Expo + TypeScript, pnpm workspace), ижил токенуудыг `packages/design-tokens`-оос уншина
+    - Auth: login → JWT; refresh token SecureStore-д, access token санах ойд; `/auth/me` эрхээр nav шүүнэ (вэбтэй ижил)
+    - API client: `/api/v1` суурь URL тохируулж болох (dev `:3000`, prod домэйн)
+    - V1 дэлгэц: Самбар, Батлах (master-detail → mobайлд карт + доороос drawer), Миний ачаалал (сүлжээ), Ажил (жагсаалт + дэлгэрэнгүй), Тохиргоо (гэрэл/харанхуй/систем). Бүтцийн редактор, тайлангийн хүснэгт вэб-д үлдэнэ
+    - Push: Expo Push токен бүртгэх API endpoint (`POST /auth/push-token`, хэрэглэгчийн өөрийн токеныг бичих/устгах) + даалгавар оноогдсон/шийдвэр гарсан үед илгээх
+    - Offline: унших үйлдэл React Query cache + AsyncStorage persistence; бичилт сүлжээгүй үед дараалал
+  - Батлах: emulator/Expo Go дээр login → Самбар → Батлах шийдвэр → Ажил харагдана; токен өнгө вэбтэй ижил (screenshot харьцуулалт); push токен бүртгэгдэж, туршилтын мэдэгдэл ирнэ
+
+- [ ] 6.6 Баталгаажуулалт (design gate + regression)
+  - Хийх: `ux-ui-agent-skills` gate бүх өөрчлөлтөд (lint_hardcodes, check_no_emoji, validate_theme_refs, validate_tokens, validate_contrast); em-dash цэвэрлэх (6.1); screenshot: web 1440 + 390 гэрэл/харанхуй, мобайл апп дэлгэцүүд → `docs/04-ux/screenshots/`
+  - Батлах: бүх gate PASS; web `typecheck` + мобайл `typecheck` цэвэр; E2E матриц 86/86 хэвээр (API зөвхөн push endpoint нэмэгдсэн); SR-14/RLS шалгалт дахин тэнцсэн
 
 ## Дүрэм
 

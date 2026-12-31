@@ -3,6 +3,7 @@ import { DomainError } from "@eduflow/shared";
 import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
 import { type QueryableClient } from "../../platform/db/transaction.js";
+import { AuditService } from "../../common/audit.service.js";
 import type { CreateUnitInput, MoveUnitInput, CreatePositionInput, AssignPositionInput, ReportingLineInput, CreateGroupInput, UpdateGroupInput, CreateGroupLinkInput, UpdateGroupLinkInput } from "./org.schemas.js";
 
 // org_unit_types/org_units/positions/reporting_lines/delegation rules. All tenant-scoped via RLS.
@@ -11,6 +12,7 @@ export class OrgService {
   constructor(
     @Inject(DB_POOL) private readonly pool: DBPool,
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   async listUnitTypes(tenantId: string) {
@@ -43,6 +45,24 @@ export class OrgService {
            LEFT JOIN tenant_memberships m ON m.id = pa.membership_id AND m.tenant_id = u.tenant_id
           WHERE u.is_active = true
           ORDER BY u.sort_order, u.name`,
+      );
+      return rows;
+    });
+  }
+
+  // Unit detail: members via active position assignments (org chart drawer).
+  async listUnitMembers(tenantId: string, unitId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query(
+        `SELECT tm.id AS membership_id, tm.display_name, u.email::text AS email,
+                p.title AS position_title, p.is_managerial, pa.is_primary, pa.fte_ratio
+           FROM position_assignments pa
+           JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+           JOIN tenant_memberships tm ON tm.id = pa.membership_id AND tm.tenant_id = pa.tenant_id
+           JOIN users u ON u.id = tm.user_id
+          WHERE p.tenant_id = $2 AND p.org_unit_id = $1 AND p.is_active = true AND pa.effective_to IS NULL
+          ORDER BY p.is_managerial DESC, p.rank_level, tm.display_name`,
+        [unitId, tenantId],
       );
       return rows;
     });
@@ -450,6 +470,19 @@ export class OrgService {
       }
       const result = await this.applyBatch(c, tenantId, changes, { dryRun: false });
       await c.query("UPDATE tenant_settings SET org_version = org_version + 1, updated_at = now() WHERE tenant_id = $1", [tenantId]);
+      // One audit row per applied batch: entity is the settings row that owns org_version.
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "org.changes_applied",
+        entityType: "tenant_settings",
+        entityId: tenantId,
+        before: { org_version: Number(dbVersion) },
+        after: {
+          org_version: Number(dbVersion) + 1,
+          changes: changes.map((ch) => ch.operation),
+          affected_members: result.affected_members.length,
+        },
+      });
       return { ...result, new_version: Number(dbVersion) + 1 };
     });
   }

@@ -1,0 +1,22 @@
+# Caddy reverse proxy: automatic HTTPS (Let's Encrypt) when SITE_ADDRESS is a
+# public domain. Everything under /api goes straight to the API; the rest is the
+# Next.js web app (which also serves /api/v1 via its own rewrite).
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# API gets its own path so it does not go through the Next.js hop twice.
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	handle {
+		reverse_proxy web:5000
+	}
+}

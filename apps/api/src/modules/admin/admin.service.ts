@@ -1,9 +1,16 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { randomBytes, createHash } from "node:crypto";
+import { hash as argonHash, Algorithm } from "@node-rs/argon2";
 import { DomainError } from "@eduflow/shared";
 import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
+import { PermissionsService } from "../identity/permissions.service.js";
+import { Mailer } from "../../common/mailer.service.js";
+import { AuditService } from "../../common/audit.service.js";
 import type { InviteUserInput, UpdateUserInput } from "./admin.schemas.js";
+
+// Argon2id parameters (same as auth.service.ts)
+const ARGON2_OPTS = { algorithm: Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;
 
 // Admin user management (S09): invite, roles, deactivate. Rules: last active admin
 // cannot be deactivated; inviting again cancels the previous pending invite.
@@ -12,6 +19,9 @@ export class AdminService {
   constructor(
     @Inject(DB_POOL) private readonly pool: DBPool,
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
+    @Inject(PermissionsService) private readonly permissions: PermissionsService,
+    @Inject(Mailer) private readonly mailer: Mailer,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   async listUsers(tenantId: string, q?: string) {
@@ -53,12 +63,14 @@ export class AdminService {
       }
 
       let membershipId: string;
+      let userId: string;
       if (existing.rows[0]) {
         // Re-invite: cancel old invites, reuse membership
         membershipId = existing.rows[0].id;
+        userId = (await c.query("SELECT user_id FROM tenant_memberships WHERE id = $1", [membershipId])).rows[0].user_id;
         await c.query("UPDATE membership_invites SET revoked_at = now() WHERE membership_id = $1 AND revoked_at IS NULL AND used_at IS NULL", [membershipId]);
       } else {
-        const userId = (await c.query(
+        userId = (await c.query(
           "INSERT INTO users (id, email, full_name) VALUES (gen_random_uuid(), $1, $2) RETURNING id",
           [input.email, input.full_name],
         )).rows[0].id;
@@ -78,10 +90,35 @@ export class AdminService {
 
       const token = randomBytes(32).toString("hex");
       const tokenHash = createHash("sha256").update(token).digest("hex");
-      await c.query(
-        "INSERT INTO membership_invites (id, tenant_id, membership_id, token_hash, expires_at) VALUES (gen_random_uuid(), $1, $2, $3, now() + interval '7 days')",
+      const inviteRow = await c.query(
+        "INSERT INTO membership_invites (id, tenant_id, membership_id, token_hash, expires_at) VALUES (gen_random_uuid(), $1, $2, $3, now() + interval '7 days') RETURNING id",
         [tenantId, membershipId, tokenHash],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "admin.user.invited",
+        entityType: "tenant_membership",
+        entityId: membershipId,
+        after: { email: input.email, role_codes: input.role_codes, invite_id: inviteRow.rows[0]?.id },
+      });
+
+      // Random initial password: emailed to the user, must be changed on first login.
+      const tempPassword = randomBytes(9).toString("base64url"); // 12 chars, URL-safe
+      const passwordHash = await argonHash(tempPassword, ARGON2_OPTS);
+      await c.query("UPDATE users SET password_hash = $1, must_change_password = true, updated_at = now() WHERE id = $2", [
+        passwordHash,
+        userId,
+      ]);
+
+      const baseUrl = process.env.WEB_URL ?? "http://localhost:5000";
+      const inviteUrl = `${baseUrl}/invite?token=${token}`;
+      await this.mailer.send({
+        to: input.email,
+        subject: "EduFlow системд уригдлаа",
+        text: `Сайн байна уу, ${input.full_name}!\n\nТа EduFlow системд уригдлаа.\n\nНэвтрэх имэйл: ${input.email}\nТүр нууц үг: ${tempPassword}\n\nУрилга идэвхжүүлэх: ${inviteUrl}\n\nДээрх холбоосоор орж, түр нууц үгээ баталгаажуулаад өөрийн нууц үгээ үүсгэнэ үү. Урилга 7 хоног хүчинтэй.\n\nХүндэтгэсэн,\nEduFlow систем`,
+        html: `<p>Сайн байна уу, ${input.full_name}!</p><p>Та EduFlow системд уригдлаа.</p><p>Нэвтрэх имэйл: <strong>${input.email}</strong><br>Түр нууц үг: <strong>${tempPassword}</strong></p><p><a href="${inviteUrl}">Урилга идэвхжүүлэх</a></p><p>Дээрх холбоосоор орж, түр нууц үгээ баталгаажуулаад өөрийн нууц үгээ үүсгэнэ үү. Урилга 7 хоног хүчинтэй.</p><p>Хүндэтгэсэн,<br>EduFlow систем</p>`,
+      });
+
       return { membership_id: membershipId, invite_token: token };
     });
   }
@@ -135,7 +172,16 @@ export class AdminService {
             await c.query("INSERT INTO membership_roles (tenant_id, membership_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [tenantId, membershipId, roleId]);
           }
         }
+        this.permissions.invalidate(tenantId, membershipId);
       }
+      if (input.is_active === false) this.permissions.invalidate(tenantId, membershipId);
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: input.is_active === false ? "admin.user.deactivated" : input.is_active === true ? "admin.user.reactivated" : "admin.user.roles_changed",
+        entityType: "tenant_membership",
+        entityId: membershipId,
+        after: { is_active: input.is_active ?? null, role_codes: input.role_codes ?? null },
+      });
       return { ok: true };
     });
   }
@@ -162,6 +208,12 @@ export class AdminService {
         [inviteId],
       );
       if (rows.length === 0) throw new DomainError("NOT_FOUND", "Урилга олдсонгүй эсвэл аль хэдийн дууссан.");
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "admin.invite.cancelled",
+        entityType: "membership_invite",
+        entityId: inviteId,
+      });
       return { ok: true };
     });
   }

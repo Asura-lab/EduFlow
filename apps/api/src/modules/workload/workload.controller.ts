@@ -58,7 +58,8 @@ export class WorkloadController {
   @Get("heatmap")
   @RequirePermissions("workload:read_team", "workload:read_org")
   heatmap(@Req() req: AuthenticatedRequest, @Query("unit_id") unitId?: string, @Query("weeks") weeks?: string) {
-    return this.workload.heatmap(req.user.tenantId, unitId ?? null, weeks ? Number(weeks) : 6);
+    const isOrgViewer = req.user.roles.some((r) => ["EXECUTIVE", "TENANT_ADMIN", "TENANT_OWNER"].includes(r));
+    return this.workload.heatmap(req.user.tenantId, req.user.membershipId, unitId ?? null, weeks ? Number(weeks) : 6, isOrgViewer);
   }
 
   // ---- S02: capacity sources ----

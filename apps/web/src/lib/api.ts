@@ -57,6 +57,8 @@ export async function api<T = unknown>(
   if (res.status === 401 && !options.retry) {
     const ok = await refreshAccessToken();
     if (ok) return api<T>(path, { ...options, retry: true });
+    // Refresh failed: the session is over. Drop the stale token so page guards route to /login.
+    setAccessToken(null);
   }
 
   const body = await res.json().catch(() => ({}));

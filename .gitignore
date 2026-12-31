@@ -13,6 +13,7 @@ out/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # Logs
 logs/
@@ -54,3 +55,7 @@ tmp/
 # Serena (AI coding assistant local state)
 .serena/cache/
 .serena/project.local.yml
+graphify-out/
+
+# Temp server logs (local dev)
+.tmp-*

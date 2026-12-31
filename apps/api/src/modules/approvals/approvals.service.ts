@@ -6,6 +6,7 @@ import { type QueryableClient } from "../../platform/db/transaction.js";
 import { MIN_OVERLOAD_REASON_LENGTH, type DecideActionInput, type RespondCounterInput } from "./approval.schemas.js";
 import { PolicyEvaluatorService, type RequestContext } from "./policy-evaluator.service.js";
 import { WorkloadCalculatorService, type WorkloadSnapshot } from "./workload-calculator.service.js";
+import { AuditService } from "../../common/audit.service.js";
 
 interface AuthenticatedRequestLike {
   user: { sub: string; membershipId: string; tenantId: string; roles: string[] };
@@ -47,6 +48,7 @@ export class ApprovalsService {
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
     @Inject(PolicyEvaluatorService) private readonly policyEvaluator: PolicyEvaluatorService,
     @Inject(WorkloadCalculatorService) private readonly workloadCalculator: WorkloadCalculatorService,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   // Inbox: PENDING steps where I am the effective approver (incl. delegations), SLA ASC.
@@ -120,6 +122,38 @@ export class ApprovalsService {
       );
       const request = requestRes.rows[0];
       if (!request) throw new DomainError("NOT_FOUND", "Батлах хүсэлт олдсонгүй.");
+
+      // SR-02/SR-03: only the requester, a step approver (or their active delegate)
+      // may read request detail. Everyone else gets 404 like non-existent.
+      const accessRes = await tx.query(
+        `SELECT 1 WHERE EXISTS (
+           SELECT 1 FROM approval_requests r2
+            WHERE r2.tenant_id = $1 AND r2.id = $2 AND r2.submitted_by = $3
+         ) OR EXISTS (
+           SELECT 1 FROM approval_steps s
+            WHERE s.tenant_id = $1 AND s.approval_request_id = $2
+              AND (s.approver_membership_id = $3 OR s.approver_membership_id IN (
+                    SELECT dr.delegate_membership_id
+                      FROM delegation_rules dr
+                     WHERE dr.tenant_id = $1
+                       AND dr.delegator_membership_id = s.approver_membership_id
+                       AND dr.delegate_membership_id = $3
+                       AND dr.is_active = true
+                       AND dr.valid_from <= now()
+                       AND dr.valid_to > now()
+                  ))
+         ) OR EXISTS (
+           SELECT 1 FROM tasks t
+             JOIN task_targets tt ON tt.tenant_id = t.tenant_id AND tt.task_id = t.id
+            WHERE t.tenant_id = $1
+              AND tt.id = (SELECT task_target_id FROM approval_requests WHERE tenant_id = $1 AND id = $2)
+              AND t.requester_membership_id = $3
+         ) LIMIT 1`,
+        [tenantId, requestId, membershipId],
+      );
+      if (accessRes.rows.length === 0) {
+        throw new DomainError("NOT_FOUND", "Батлах хүсэлт олдсонгүй.");
+      }
 
       const stepsRes = await tx.query<Record<string, unknown>>(
         `SELECT s.*, ap.display_name AS approver_name, orig.display_name AS original_approver_name
@@ -557,6 +591,20 @@ export class ApprovalsService {
       ],
     );
 
+    await this.audit.recordFromContext(tx, {
+      tenantId,
+      action: `approval.${input.action_type.toLowerCase()}`,
+      entityType: "approval_request",
+      entityId: requestId,
+      before: { request_status: step.request_status, step_status: step.status },
+      after: {
+        request_status: newRequestStatus,
+        step_status: newStepStatus,
+        task_status: newTaskStatus,
+        acted_on_behalf_of_id: actedOnBehalfOf,
+      },
+      reason: "reason" in input ? (input.reason ?? null) : null,
+    });
     return {
       data: {
         approval_request_id: requestId,
@@ -684,6 +732,14 @@ export class ApprovalsService {
       ],
     );
 
+    await this.audit.recordFromContext(tx, {
+      tenantId,
+      action: accepted ? "approval.counter_accepted" : "approval.counter_rejected",
+      entityType: "approval_request",
+      entityId: requestId,
+      after: { counter_proposal_id: proposal.id, counter_status: accepted ? "ACCEPTED" : "REJECTED" },
+      reason: input.reason ?? null,
+    });
     return { data: { approval_request_id: requestId, request_status: newRequestStatus, counter_status: accepted ? "ACCEPTED" : "REJECTED" } };
   }
 

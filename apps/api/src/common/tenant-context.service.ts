@@ -6,6 +6,8 @@ export interface TenantContext {
   tenantId: string;
   membershipId: string;
   requestId: string;
+  actorRole?: string | null;
+  ip?: string | null;
 }
 
 @Injectable()

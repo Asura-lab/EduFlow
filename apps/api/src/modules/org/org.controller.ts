@@ -27,7 +27,7 @@ export class OrgController {
   }
 
   @Get("tree")
-  @RequirePermissions("org:read")
+  @RequirePermissions("org:write")
   getTree(@Req() req: AuthenticatedRequest) {
     return this.org.getTree(req.user.tenantId);
   }
@@ -55,6 +55,12 @@ export class OrgController {
   @RequirePermissions("org:write")
   archiveUnit(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
     return this.org.archiveUnit(req.user.tenantId, id);
+  }
+
+  @Get("units/:id/members")
+  @RequirePermissions("org:write")
+  listUnitMembers(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
+    return this.org.listUnitMembers(req.user.tenantId, id);
   }
 
   @Get("positions")

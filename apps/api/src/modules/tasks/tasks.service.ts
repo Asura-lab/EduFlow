@@ -3,6 +3,7 @@ import { DomainError } from "@eduflow/shared";
 import { DB_POOL, type DBPool } from "../../platform/db/db-tokens.js";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
 import { WorkloadCalculatorService } from "../approvals/workload-calculator.service.js";
+import { AuditService } from "../../common/audit.service.js";
 import type { CreateTaskInput, TimeLogInput, ProgressInput, ReviewInput, UpdateTaskInput } from "./task.schemas.js";
 import type { HandoverInput } from "./handover.schemas.js";
 
@@ -14,6 +15,7 @@ export class TasksService {
     @Inject(DB_POOL) private readonly pool: DBPool,
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
     @Inject(WorkloadCalculatorService) private readonly workloadCalculator: WorkloadCalculatorService,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   async create(tenantId: string, requesterMembershipId: string, input: CreateTaskInput) {
@@ -139,6 +141,13 @@ export class TasksService {
         }
       }
 
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.created",
+        entityType: "task",
+        entityId: task.id,
+        after: { task_code: task.task_code, title: task.title, status: task.status, targets: input.targets.length },
+      });
       return task;
     });
   }
@@ -198,6 +207,13 @@ export class TasksService {
          VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
         [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.submitted",
+        entityType: "task",
+        entityId: taskId,
+        after: { approval_request_id: requestId },
+      });
       return { id: taskId, status: "PENDING_APPROVAL", approval_request_id: requestId };
     });
   }
@@ -233,6 +249,13 @@ export class TasksService {
           [tenantId, taskId, item.title],
         );
       }
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.updated",
+        entityType: "task",
+        entityId: taskId,
+        after: { title: input.title ?? null, due_at: input.due_at ?? null, estimated_hours: input.estimated_hours ?? null },
+      });
       return { id: taskId, updated: true };
     });
   }
@@ -328,14 +351,45 @@ export class TasksService {
     });
   }
 
-  async cancel(tenantId: string, taskId: string, reason: string) {
+  async cancel(tenantId: string, membershipId: string, taskId: string, reason: string) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {
+      // Requester (or a manager over the requester) only: BOLA guard.
+      const taskRes = await c.query<{ requester_membership_id: string }>(
+        "SELECT requester_membership_id FROM tasks WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenantId, taskId],
+      );
+      const task = taskRes.rows[0];
+      if (!task) throw new DomainError("NOT_FOUND", "Даалгавар олдсонгүй.");
+      if (task.requester_membership_id !== membershipId) {
+        const isManager = await c.query(
+          `WITH RECURSIVE subtree AS (
+             SELECT manager_membership_id AS m FROM reporting_lines
+              WHERE tenant_id = $1 AND subordinate_membership_id = $2 AND effective_to IS NULL
+             UNION ALL
+             SELECT rl.manager_membership_id FROM reporting_lines rl
+              JOIN subtree s ON rl.subordinate_membership_id = s.m
+              WHERE rl.tenant_id = $1 AND rl.effective_to IS NULL
+           )
+           SELECT 1 FROM subtree WHERE m = $3 LIMIT 1`,
+          [tenantId, task.requester_membership_id, membershipId],
+        );
+        if (isManager.rows.length === 0) {
+          throw new DomainError("FORBIDDEN", "Зөвхөн захиалагч эсвэл удирдлага цуцлана.");
+        }
+      }
       const { rows } = await c.query(
-        "UPDATE tasks SET status = 'CANCELLED', archived_at = now(), version = version + 1 WHERE id = $1 AND status IN ('DRAFT','PENDING_APPROVAL','APPROVED','IN_PROGRESS','BLOCKED','CHANGES_REQUESTED') RETURNING id",
-        [taskId],
+        "UPDATE tasks SET status = 'CANCELLED', archived_at = now(), version = version + 1 WHERE id = $1 AND tenant_id = $2 AND status IN ('DRAFT','PENDING_APPROVAL','APPROVED','IN_PROGRESS','BLOCKED','CHANGES_REQUESTED') RETURNING id",
+        [taskId, tenantId],
       );
       if (rows.length === 0) throw new DomainError("INVALID_STATE_TRANSITION", "Даалгаврыг цуцлах боломжгүй.");
-      void reason;
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.cancelled",
+        entityType: "task",
+        entityId: taskId,
+        before: { status: task.requester_membership_id === membershipId ? "CANCELLED_BY_REQUESTER" : "CANCELLED_BY_MANAGER" },
+        reason,
+      });
       return { ok: true };
     });
   }
@@ -343,8 +397,8 @@ export class TasksService {
   async addTimeLog(tenantId: string, membershipId: string, assigneeId: string, input: TimeLogInput) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {
       const owner = await c.query(
-        "SELECT id, task_id FROM task_assignees WHERE id = $1 AND assignee_membership_id = $2",
-        [assigneeId, membershipId],
+        "SELECT id, task_id FROM task_assignees WHERE tenant_id = $3 AND id = $1 AND assignee_membership_id = $2",
+        [assigneeId, membershipId, tenantId],
       );
       if (!owner.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
       const { rows } = await c.query(
@@ -353,8 +407,8 @@ export class TasksService {
         [tenantId, assigneeId, membershipId, input.work_date, input.hours, input.note ?? null],
       );
       await c.query(
-        "UPDATE task_assignees SET logged_hours_total = logged_hours_total + $2 WHERE id = $1",
-        [assigneeId, input.hours],
+        "UPDATE task_assignees SET logged_hours_total = logged_hours_total + $2 WHERE tenant_id = $3 AND id = $1",
+        [assigneeId, input.hours, tenantId],
       );
       return rows[0];
     });
@@ -363,8 +417,8 @@ export class TasksService {
   async updateProgress(tenantId: string, membershipId: string, assigneeId: string, input: ProgressInput) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {
       const cur = await c.query(
-        "SELECT status::text AS status, progress_pct FROM task_assignees WHERE id = $1 AND assignee_membership_id = $2 FOR UPDATE",
-        [assigneeId, membershipId],
+        "SELECT status::text AS status, progress_pct FROM task_assignees WHERE tenant_id = $3 AND id = $1 AND assignee_membership_id = $2 FOR UPDATE",
+        [assigneeId, membershipId, tenantId],
       );
       if (!cur.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
       const newStatus = input.status ?? cur.rows[0].status;
@@ -372,8 +426,8 @@ export class TasksService {
 
       // Status rollup rule: BLOCKED > CHANGES_REQUESTED > IN_REVIEW > IN_PROGRESS
       const { rows: taskRow } = await c.query(
-        "SELECT task_id FROM task_assignees WHERE id = $1",
-        [assigneeId],
+        "SELECT task_id FROM task_assignees WHERE tenant_id = $2 AND id = $1",
+        [assigneeId, tenantId],
       );
       const taskId = taskRow[0].task_id;
 
@@ -403,7 +457,15 @@ export class TasksService {
         : statuses.includes("IN_PROGRESS") ? "IN_PROGRESS"
         : statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
         : "APPROVED";
-      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE id = $1", [taskId, worst]);
+      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE tenant_id = $3 AND id = $1", [taskId, worst, tenantId]);
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.progress_updated",
+        entityType: "task",
+        entityId: taskId,
+        before: { status: cur.rows[0].status, progress_pct: cur.rows[0].progress_pct },
+        after: { status: newStatus, progress_pct: newPct },
+      });
       return { status: newStatus, progress_pct: newPct, task_status: worst };
     });
   }
@@ -434,20 +496,52 @@ export class TasksService {
         [tenantId, taskId, membershipId, input.is_done, itemId],
       );
       if (!rows[0]) throw new DomainError("NOT_FOUND", "Шалгуур олдсонгүй.");
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.checklist_toggled",
+        entityType: "task",
+        entityId: taskId,
+        after: { item_id: itemId, is_done: input.is_done },
+      });
       return rows[0];
     });
   }
 
   async review(tenantId: string, reviewerId: string, assigneeId: string, input: ReviewInput) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {
-      const cur = await c.query(
-        "SELECT task_id, status::text AS status FROM task_assignees WHERE id = $1 FOR UPDATE",
-        [assigneeId],
+      const cur = await c.query<{ task_id: string; status: string; assignee_membership_id: string }>(
+        "SELECT task_id, status::text AS status, assignee_membership_id FROM task_assignees WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenantId, assigneeId],
       );
       if (!cur.rows[0]) throw new DomainError("NOT_FOUND", "Гүйцэтгэгчийн мөр олдсонгүй.");
       const taskId = cur.rows[0].task_id;
       if (cur.rows[0].status !== "IN_REVIEW") {
         throw new DomainError("INVALID_STATE_TRANSITION", "Хянах төлөвт байгаа ажил л хүлээн авна.");
+      }
+      // Reviewer must be the task requester or a manager over the assignee: BOLA guard.
+      const taskRes = await c.query<{ requester_membership_id: string }>(
+        "SELECT requester_membership_id FROM tasks WHERE tenant_id = $1 AND id = $2",
+        [tenantId, taskId],
+      );
+      const isRequester = taskRes.rows[0]?.requester_membership_id === reviewerId;
+      let isManager = false;
+      if (!isRequester) {
+        const mgr = await c.query(
+          `WITH RECURSIVE subtree AS (
+             SELECT manager_membership_id AS m FROM reporting_lines
+              WHERE tenant_id = $1 AND subordinate_membership_id = $2 AND effective_to IS NULL
+             UNION ALL
+             SELECT rl.manager_membership_id FROM reporting_lines rl
+              JOIN subtree s ON rl.subordinate_membership_id = s.m
+              WHERE rl.tenant_id = $1 AND rl.effective_to IS NULL
+           )
+           SELECT 1 FROM subtree WHERE m = $3 LIMIT 1`,
+          [tenantId, cur.rows[0].assignee_membership_id, reviewerId],
+        );
+        isManager = mgr.rows.length > 0;
+      }
+      if (!isRequester && !isManager) {
+        throw new DomainError("FORBIDDEN", "Зөвхөн захиалагч эсвэл удирдлага хянана.");
       }
 
       if (input.action === "APPROVE_COMPLETION") {
@@ -460,16 +554,16 @@ export class TasksService {
           throw new DomainError("POLICY_BLOCKED", "Шалгуур бүр биелээгүй тул хаах боломжгүй.");
         }
         await c.query(
-          "UPDATE task_assignees SET status = 'COMPLETED', completed_at = now(), version = version + 1 WHERE id = $1",
-          [assigneeId],
+          "UPDATE task_assignees SET status = 'COMPLETED', completed_at = now(), version = version + 1 WHERE tenant_id = $2 AND id = $1",
+          [assigneeId, tenantId],
         );
       } else {
         if (!input.reason || input.reason.trim().length === 0) {
           throw new DomainError("VALIDATION_ERROR", "Буцаах шалтгаан заавал бичнэ.");
         }
         await c.query(
-          "UPDATE task_assignees SET status = 'CHANGES_REQUESTED', blocked_reason = $2, version = version + 1 WHERE id = $1",
-          [assigneeId, input.reason],
+          "UPDATE task_assignees SET status = 'CHANGES_REQUESTED', blocked_reason = $2, version = version + 1 WHERE tenant_id = $3 AND id = $1",
+          [assigneeId, input.reason, tenantId],
         );
       }
       await c.query(
@@ -479,7 +573,7 @@ export class TasksService {
       );
 
       // Roll up to task
-      const rollup = await c.query("SELECT array_agg(status::text) AS statuses FROM task_assignees WHERE task_id = $1", [taskId]);
+      const rollup = await c.query("SELECT array_agg(status::text) AS statuses FROM task_assignees WHERE tenant_id = $2 AND task_id = $1", [taskId, tenantId]);
       const statuses = (rollup.rows[0]?.statuses ?? []) as string[];
       const worst = statuses.includes("BLOCKED") ? "BLOCKED"
         : statuses.includes("CHANGES_REQUESTED") ? "CHANGES_REQUESTED"
@@ -488,9 +582,17 @@ export class TasksService {
         : statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
         : "APPROVED";
       const { rows: doneRows } = await c.query(
-        "UPDATE tasks SET status = $2::task_status, completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE completed_at END, version = version + 1 WHERE id = $1 RETURNING status::text AS status",
-        [taskId, worst],
+        "UPDATE tasks SET status = $2::task_status, completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE completed_at END, version = version + 1 WHERE tenant_id = $3 AND id = $1 RETURNING status::text AS status",
+        [taskId, worst, tenantId],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: input.action === "APPROVE_COMPLETION" ? "task.completion_approved" : "task.changes_requested",
+        entityType: "task",
+        entityId: taskId,
+        after: { assignee_id: assigneeId, task_status: doneRows[0]?.status },
+        reason: input.reason ?? null,
+      });
       return { task_status: doneRows[0]?.status };
     });
   }
@@ -629,8 +731,21 @@ export class TasksService {
         : statuses.includes("IN_PROGRESS") ? "IN_PROGRESS"
         : statuses.length > 0 && statuses.every((s) => s === "COMPLETED") ? "COMPLETED"
         : "APPROVED";
-      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE id = $1", [curRow.task_id, worst]);
+      await c.query("UPDATE tasks SET status = $2::task_status, version = version + 1 WHERE tenant_id = $3 AND id = $1", [curRow.task_id, worst, tenantId]);
 
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "task.handover",
+        entityType: "task",
+        entityId: curRow.task_id,
+        after: {
+          old_assignee_id: assigneeId,
+          new_assignee_id: newAssigneeId,
+          to_membership_id: input.to_membership_id,
+          remaining_hours: input.remaining_hours,
+          approval_request_id: requestId,
+        },
+      });
       return {
         data: {
           old_assignee_id: assigneeId,

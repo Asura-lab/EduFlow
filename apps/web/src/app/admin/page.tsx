@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getAccessToken } from "@/lib/api";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 
 interface OrgUnit {
@@ -40,14 +39,14 @@ export default function AdminPage() {
   const pending = invites.length;
 
   return (
-    <main className="min-h-screen bg-background">
-      <header className="flex items-center justify-between border-b px-6 py-4">
-        <h1 className="text-xl font-bold tracking-tight">EduFlow · Админ самбар</h1>
-        <Button variant="ghost" size="sm" onClick={() => router.push("/dashboard")}>
-          Самбар руу
-        </Button>
-      </header>
-      <div className="mx-auto max-w-5xl space-y-6 p-6">
+    <main className="min-h-screen">
+      <div className="mx-auto max-w-5xl space-y-6 p-6 lg:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Админ самбар</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Байгууллагын бүтэц, хэрэглэгч, урилга.
+          </p>
+        </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <div className="grid grid-cols-3 gap-4">
           {[

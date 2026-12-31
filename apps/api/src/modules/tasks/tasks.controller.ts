@@ -55,7 +55,7 @@ export class TasksController {
   @Post(":id/cancel")
   @RequirePermissions("task:cancel")
   cancel(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Body() body: { reason: string }) {
-    return this.tasks.cancel(req.user.tenantId, id, body.reason);
+    return this.tasks.cancel(req.user.tenantId, req.user.membershipId, id, body.reason);
   }
 
   @Post("assignees/:assigneeId/time-logs")

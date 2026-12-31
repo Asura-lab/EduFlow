@@ -3,6 +3,7 @@ import { DomainError } from "@eduflow/shared";
 import { TenantContextService } from "../../platform/db/tenant-context.service.js";
 import type { QueryableClient } from "../../platform/db/transaction.js";
 import { WorkloadCalculatorService, type WorkloadSnapshot } from "../approvals/workload-calculator.service.js";
+import { AuditService } from "../../common/audit.service.js";
 import type {
   UpdateProfileInput,
   CreateBaseDutyInput,
@@ -20,6 +21,7 @@ export class WorkloadService {
   constructor(
     @Inject(TenantContextService) private readonly tenantContext: TenantContextService,
     @Inject(WorkloadCalculatorService) private readonly calculator: WorkloadCalculatorService,
+    @Inject(AuditService) private readonly audit: AuditService,
   ) {}
 
   // S02 access: self always; managers over their reporting subtree; nobody else.
@@ -96,15 +98,28 @@ export class WorkloadService {
   }
 
   // Heatmap: unit members x recent weeks (simple grid from snapshots).
-  async heatmap(tenantId: string, unitId: string | null, weeks = 6) {
+  // SR-08: pct columns stripped for non-org viewers when mode hides them; band always visible.
+  async heatmap(tenantId: string, viewerMembershipId: string, unitId: string | null, weeks = 6, isOrgViewer = false) {
+    void viewerMembershipId;
+    const clamped = Math.min(52, Math.max(1, Math.floor(Number(weeks)) || 6));
     return this.tenantContext.runInTenant(tenantId, async (c) => {
+      let mode = "FULL";
+      if (!isOrgViewer) {
+        mode = (await c.query<{ workload_visibility_mode: string }>(
+          "SELECT workload_visibility_mode::text AS workload_visibility_mode FROM tenant_settings WHERE tenant_id = $1",
+          [tenantId],
+        )).rows[0]?.workload_visibility_mode ?? "BAND_ONLY";
+      }
+      const pctCols = mode === "BAND_ONLY"
+        ? "NULL::numeric AS active_pct, NULL::numeric AS reserved_pct"
+        : "ws.active_pct, ws.reserved_pct";
       const { rows } = await c.query(
-        `SELECT ws.membership_id, tm.display_name, ws.period_start, ws.active_pct, ws.reserved_pct, ws.band::text AS band
+        `SELECT ws.membership_id, tm.display_name, ws.period_start, ${pctCols}, ws.band::text AS band
            FROM workload_snapshots ws
            JOIN tenant_memberships tm ON tm.id = ws.membership_id AND tm.tenant_id = ws.tenant_id
           WHERE ws.period_start >= CURRENT_DATE - ($1::int * 7)
           ORDER BY tm.display_name, ws.period_start`,
-        [weeks],
+        [clamped],
       );
       void unitId;
       return rows;
@@ -203,6 +218,13 @@ export class WorkloadService {
                    effective_from::text AS effective_from, effective_to::text AS effective_to, notes`,
         [tenantId, input.membership_id, input.title, input.duty_type, input.hours_per_week, input.effective_from, input.effective_to ?? null, input.notes ?? null],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "workload.base_duty_created",
+        entityType: "employee_base_duty",
+        entityId: rows[0].id,
+        after: { membership_id: input.membership_id, title: input.title, hours_per_week: input.hours_per_week },
+      });
       return rows[0];
     });
   }
@@ -216,6 +238,13 @@ export class WorkloadService {
       if (existing.rows.length === 0) throw new DomainError("NOT_FOUND", "Суурь үүрэг олдсонгүй.");
       await this.assertCanManageMembership(c, viewerMembershipId, existing.rows[0].membership_id);
       await c.query("DELETE FROM employee_base_duties WHERE tenant_id = $1 AND id = $2", [tenantId, dutyId]);
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "workload.base_duty_deleted",
+        entityType: "employee_base_duty",
+        entityId: dutyId,
+        before: { membership_id: existing.rows[0].membership_id },
+      });
       return { deleted: true };
     });
   }
@@ -252,6 +281,13 @@ export class WorkloadService {
                    hours_per_day::text AS hours_per_day, status::text AS status, approved_by, note`,
         [tenantId, input.membership_id, input.leave_type, input.start_date, input.end_date, input.hours_per_day ?? null, status, approver, input.note ?? null],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "workload.leave_created",
+        entityType: "employee_leave",
+        entityId: rows[0].id,
+        after: { membership_id: input.membership_id, leave_type: input.leave_type, start_date: input.start_date, end_date: input.end_date, status },
+      });
       return rows[0];
     });
   }
@@ -274,6 +310,14 @@ export class WorkloadService {
                    hours_per_day::text AS hours_per_day, status::text AS status, approved_by, note`,
         [tenantId, leaveId, input.status, viewerMembershipId],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: input.status === "APPROVED" ? "workload.leave_approved" : "workload.leave_rejected",
+        entityType: "employee_leave",
+        entityId: leaveId,
+        before: { status: existing.rows[0].status },
+        after: { status: input.status },
+      });
       return rows[0];
     });
   }
@@ -336,6 +380,13 @@ export class WorkloadService {
          RETURNING id, membership_id, kind::text AS kind, starts_at, ends_at, source_ref, confirmed_by, confirmed_at`,
         [tenantId, input.membership_id, input.kind, input.starts_at, input.ends_at, input.source_ref],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "workload.interval_created",
+        entityType: "work_interval",
+        entityId: rows[0].id,
+        after: { membership_id: input.membership_id, kind: input.kind, starts_at: input.starts_at, ends_at: input.ends_at },
+      });
       return rows[0];
     });
   }
@@ -357,6 +408,12 @@ export class WorkloadService {
          RETURNING id, membership_id, kind::text AS kind, starts_at, ends_at, source_ref, confirmed_by, confirmed_at`,
         [tenantId, intervalId, viewerMembershipId],
       );
+      await this.audit.recordFromContext(c, {
+        tenantId,
+        action: "workload.interval_confirmed",
+        entityType: "work_interval",
+        entityId: intervalId,
+      });
       return rows[0];
     });
   }
