@@ -138,7 +138,7 @@ jobs:
           DATABASE_URL: postgresql://eduflow:eduflow_test@localhost:5434/eduflow
           E2E_TEST_PASSWORD: e2e-local-only-password
         run: node scripts/e2e/matrix.mjs --report e2e-report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-report
