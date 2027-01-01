@@ -17,7 +17,7 @@
     "@nestjs/common": "^11.0.0",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/platform-fastify": "^11.0.0",
+    "@nestjs/platform-fastify": "^12.7.6",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.10",
     "nodemailer": "^11.4.1",
