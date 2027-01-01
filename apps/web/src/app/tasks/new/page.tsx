@@ -69,7 +69,7 @@ export default function NewTaskPage() {
       router.push("/login");
       return;
     }
-    api<MemberOption[]>("/admin/users")
+    api<MemberOption[]>("/tasks/assignable-members")
       .then(setMembers)
       .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
   }, [router]);
@@ -140,9 +140,10 @@ export default function NewTaskPage() {
                 <Input id="title" required value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
               <div className="space-y-2">
-                <Label>Хариуцагч</Label>
+                <Label htmlFor="task-assignee">Хариуцагч</Label>
+                {/* ds-allow-native-select Radix combobox, not a native <select> */}
                 <Select required value={targetId} onValueChange={setTargetId}>
-                  <SelectTrigger>
+                  <SelectTrigger id="task-assignee">
                     <SelectValue placeholder="Сонгох" />
                   </SelectTrigger>
                   <SelectContent>
@@ -178,9 +179,10 @@ export default function NewTaskPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Чухал байдал</Label>
+                  <Label htmlFor="task-priority">Чухал байдал</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select value={priority} onValueChange={setPriority}>
-                    <SelectTrigger>
+                    <SelectTrigger id="task-priority">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

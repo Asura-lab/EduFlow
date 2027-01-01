@@ -77,7 +77,7 @@ function TreeNode({
           <button
             type="button"
             aria-label={isOpen ? "Хумих" : "Дэлгэх"}
-            className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             onClick={() => onToggle(unit.id)}
           >
             {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -150,8 +150,8 @@ function ChartNode({
         <button
           type="button"
           onClick={() => onOpen(unit)}
-          className="w-full text-sm font-semibold leading-snug [overflow-wrap:anywhere]"
-          aria-label={`${unit.name} — гишүүдийг харах`}
+          className="flex min-h-12 w-full items-center justify-center text-sm font-semibold leading-snug [overflow-wrap:anywhere]"
+          aria-label={`${unit.name} гишүүдийг харах`}
         >
           {unit.name}
         </button>
@@ -162,7 +162,7 @@ function ChartNode({
           <button
             type="button"
             aria-label={isOpen ? "Хумих" : "Дэлгэх"}
-            className="mt-1 inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="mt-1 inline-flex h-12 min-w-12 items-center justify-center gap-0.5 rounded px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             onClick={(e) => {
               e.stopPropagation();
               onToggle(unit.id);
@@ -373,7 +373,7 @@ export default function OrgChart({ units }: { units: OrgUnit[] }) {
               <button
                 type="button"
                 aria-label="Жижигрүүлэх"
-                className="rounded px-2 py-0.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex h-8 min-w-8 items-center justify-center rounded px-2 py-0.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
                 onClick={() => setUserScale((prev) => Math.max(0.3, (prev ?? fitScale) - 0.15))}
               >
                 −
@@ -381,7 +381,7 @@ export default function OrgChart({ units }: { units: OrgUnit[] }) {
               <button
                 type="button"
                 aria-label="Өөрийн хэмжээ"
-                className="rounded px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex h-8 min-w-8 items-center justify-center rounded px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground hover:bg-accent hover:text-foreground"
                 onClick={() => setUserScale(null)}
                 title="Авто багтаамж руу буцах"
               >
@@ -390,7 +390,7 @@ export default function OrgChart({ units }: { units: OrgUnit[] }) {
               <button
                 type="button"
                 aria-label="Томруулах"
-                className="rounded px-2 py-0.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="inline-flex h-8 min-w-8 items-center justify-center rounded px-2 py-0.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
                 onClick={() => setUserScale((prev) => Math.min(2, (prev ?? fitScale) + 0.15))}
               >
                 +

@@ -30,8 +30,19 @@ export default function AdminPage() {
       router.push("/login");
       return;
     }
-    Promise.all([api<OrgUnit[]>("/org/tree"), api<InviteRow[]>("/admin/invites")])
-      .then(([tree, inv]) => { setUnits(tree); setInvites(inv); })
+    // Admin surface: check permission before the API calls so non-admins get
+    // sent home instead of eating three 403s.
+    api<{ permissions: string[] }>("/auth/me")
+      .then((me) => {
+        if (!me.permissions.includes("admin:users")) {
+          router.push("/dashboard");
+          return;
+        }
+        return Promise.all([api<OrgUnit[]>("/org/tree"), api<InviteRow[]>("/admin/invites")]).then(([tree, inv]) => {
+          setUnits(tree);
+          setInvites(inv);
+        });
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа"));
   }, [router]);
 

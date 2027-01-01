@@ -45,7 +45,7 @@ export default function LoginPage() {
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden p-4">
       {/* Quiet brand wash: single blue glow, no patterns */}
       <div aria-hidden className="pointer-events-none absolute inset-0">
-        <div className="absolute left-1/2 top-[-20%] h-[480px] w-[720px] -translate-x-1/2 rounded-full bg-primary/8 blur-3xl" />
+        <div className="absolute left-1/2 top-[-20%] h-[30rem] w-[45rem] -translate-x-1/2 rounded-full bg-primary/8 blur-3xl" />
       </div>
       <div className="absolute right-4 top-4">
         <ThemeToggle />

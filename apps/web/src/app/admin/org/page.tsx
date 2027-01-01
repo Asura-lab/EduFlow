@@ -359,10 +359,11 @@ export default function AdminOrgPage() {
                   <Input id="unit-name" required value={newName} onChange={(e) => setNewName(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Төрөл</Label>
+                  <Label htmlFor="unit-type">Төрөл</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select required value={newTypeId} onValueChange={setNewTypeId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="— Сонгох —" />
+                    <SelectTrigger id="unit-type">
+                      <SelectValue placeholder="Сонгох" />
                     </SelectTrigger>
                     <SelectContent>
                       {unitTypes.map((t) => (
@@ -372,9 +373,10 @@ export default function AdminOrgPage() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Эцэг нэгж</Label>
+                  <Label htmlFor="unit-parent">Эцэг нэгж</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select value={newParent || "__root__"} onValueChange={(v) => setNewParent(v === "__root__" ? "" : v)}>
-                    <SelectTrigger>
+                    <SelectTrigger id="unit-parent">
                       <SelectValue placeholder="(үндсэн нэгж)" />
                     </SelectTrigger>
                     <SelectContent>
@@ -397,9 +399,10 @@ export default function AdminOrgPage() {
             <CardContent>
               <form onSubmit={createPosition} className="space-y-3">
                 <div className="space-y-2">
-                  <Label>Нэгж</Label>
+                  <Label htmlFor="pos-unit">Нэгж</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select required value={posUnit} onValueChange={setPosUnit}>
-                    <SelectTrigger>
+                    <SelectTrigger id="pos-unit">
                       <SelectValue placeholder="сонгох" />
                     </SelectTrigger>
                     <SelectContent>
@@ -454,9 +457,10 @@ export default function AdminOrgPage() {
                   <Input id="g-name" required value={gName} onChange={(e) => setGName(e.target.value)} />
                 </div>
                 <div className="space-y-2">
-                  <Label>Ангилал</Label>
+                  <Label htmlFor="group-category">Ангилал</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select value={gCategory} onValueChange={setGCategory}>
-                    <SelectTrigger>
+                    <SelectTrigger id="group-category">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -498,9 +502,10 @@ export default function AdminOrgPage() {
             <CardContent className="space-y-4">
               <form onSubmit={createGroupLink} className="space-y-3">
                 <div className="space-y-2">
-                  <Label>Бүлэг A</Label>
+                  <Label htmlFor="link-a">Бүлэг A</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select required value={linkA} onValueChange={setLinkA}>
-                    <SelectTrigger>
+                    <SelectTrigger id="link-a">
                       <SelectValue placeholder="сонгох" />
                     </SelectTrigger>
                     <SelectContent>
@@ -511,9 +516,10 @@ export default function AdminOrgPage() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label>Бүлэг B</Label>
+                  <Label htmlFor="link-b">Бүлэг B</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
                   <Select required value={linkB} onValueChange={setLinkB}>
-                    <SelectTrigger>
+                    <SelectTrigger id="link-b">
                       <SelectValue placeholder="сонгох" />
                     </SelectTrigger>
                     <SelectContent>

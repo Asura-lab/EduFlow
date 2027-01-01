@@ -300,6 +300,20 @@ export class TasksService {
     throw new DomainError("POLICY_BLOCKED", "Шууд удирдлага олдсонгүй (MANAGER_MISSING).");
   }
 
+  // Assignee picker: active members only, minimal columns (no roles, no status history).
+  async assignableMembers(tenantId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const { rows } = await c.query(
+        `SELECT tm.id, tm.display_name, u.email::text AS email
+           FROM tenant_memberships tm
+           JOIN users u ON u.id = tm.user_id
+          WHERE tm.status = 'ACTIVE'
+          ORDER BY tm.display_name`,
+      );
+      return rows;
+    });
+  }
+
   // SR-14: assignee sees only APPROVED+ tasks. Requester/manager see their own.
   async list(tenantId: string, membershipId: string, scope: string) {
     return this.tenantContext.runInTenant(tenantId, async (c) => {

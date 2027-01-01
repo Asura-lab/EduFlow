@@ -46,6 +46,15 @@ export class TasksController {
     return this.tasks.submitTask(req.user.tenantId, req.user.membershipId, id);
   }
 
+  // Assignee picker for the task form: any task creator may pick among active
+  // members (directory data is not admin-only). Declared before @Get(":id") so
+  // the literal wins; the controller route registration order matches this file.
+  @Get("assignable-members")
+  @RequirePermissions("task:create")
+  assignableMembers(@Req() req: AuthenticatedRequest) {
+    return this.tasks.assignableMembers(req.user.tenantId);
+  }
+
   @Get(":id")
   @RequirePermissions("task:create", "task:update_progress", "task:close", "workload:read_self")
   getById(@Req() req: AuthenticatedRequest, @Param("id") id: string) {

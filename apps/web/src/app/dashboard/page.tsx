@@ -43,7 +43,7 @@ interface HeatmapCell {
 }
 
 // Admin home: org-wide stats, workload heatmap, recent audit log. Regular
-// employees never see this — DashboardPage switches on admin:users.
+// employees never see this; DashboardPage switches on admin:users.
 function AdminDashboard() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [audit, setAudit] = useState<AuditRow[]>([]);
@@ -147,7 +147,7 @@ function AdminDashboard() {
 }
 
 // Employee home: own assignment timeline (Gantt-style bars over due dates).
-// Org structure is admin-only — staff see their own work, not the tree.
+// Org structure is admin-only; staff see their own work, not the tree.
 function EmployeeHome() {
   const [tasks, setTasks] = useState<MyTask[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -186,7 +186,7 @@ function EmployeeHome() {
         {tasks.length > 0 && (
           <div className="space-y-2">
             {/* week scale */}
-            <div className="relative ml-40 h-5 border-b border-border text-[10px] text-muted-foreground">
+            <div className="relative ml-40 h-5 border-b border-border text-xs text-muted-foreground">
               {Array.from({ length: Math.ceil(totalDays / 7) }).map((_, i) => (
                 <span
                   key={i}
@@ -209,10 +209,10 @@ function EmployeeHome() {
                   <div className="relative h-7 min-w-0 flex-1 rounded bg-muted/50">
                     <div
                       className={cn(
-                        "absolute top-1 flex h-5 items-center rounded px-2 text-[11px] font-medium text-primary-foreground",
+                        "absolute top-1 flex h-5 items-center rounded px-2 text-xs font-medium text-primary-foreground",
                         overdue ? "bg-destructive" : "bg-primary",
                       )}
-                      style={{ left: `min(${offsetPct}%, calc(100% - 76px))`, width: `max(${widthPct}%, 76px)` }}
+                      style={{ left: `min(${offsetPct}%, calc(100% - 4.75rem))`, width: `max(${widthPct}%, 4.75rem)` }}
                     >
                       <span className="truncate">{STATUS_LABEL[t.status] ?? t.status}</span>
                     </div>

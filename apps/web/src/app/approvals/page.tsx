@@ -55,8 +55,17 @@ export default function ApprovalsPage() {
       router.push("/login");
       return;
     }
-    api<{ data: InboxRow[] } | InboxRow[]>("/approvals/inbox")
-      .then((d) => setRows(Array.isArray(d) ? d : d.data))
+    // Only approvers have an inbox; everyone else gets bounced instead of a 403.
+    api<{ permissions: string[] }>("/auth/me")
+      .then((me) => {
+        if (!me.permissions.includes("approval:read_inbox")) {
+          router.push("/dashboard");
+          return;
+        }
+        return api<{ data: InboxRow[] } | InboxRow[]>("/approvals/inbox").then((d) =>
+          setRows(Array.isArray(d) ? d : d.data),
+        );
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
   }, [router]);
 
@@ -150,6 +159,7 @@ export default function ApprovalsPage() {
                 </div>
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <Input
+                    aria-label="Тайлбар / шалтгаан"
                     value={reason[row.step_id] ?? ""}
                     onChange={(e) => setReason((prev) => ({ ...prev, [row.step_id]: e.target.value }))}
                     placeholder="Тайлбар / шалтгаан (хэт ачаалалтай үед заавал)"

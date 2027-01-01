@@ -44,8 +44,8 @@ export default function ThemeToggle() {
   return (
     <button
       type="button"
-      aria-label={`${label} — дарж солино`}
-      title={`${label} — дарж солино`}
+      aria-label={`${label} дарж солино`}
+      title={`${label} дарж солино`}
       className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       onClick={cycle}
     >

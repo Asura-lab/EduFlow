@@ -55,7 +55,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [router, pathname, isAuthPage]);
 
   const perms = new Set(me?.permissions ?? []);
-  const can = (p: string) => p === "" || perms.has(p);
+  // No nav until /auth/me resolves: showing all links before permissions arrive
+  // lets a staff member click into admin surfaces and eat an API 403.
+  const can = (p: string) => me !== null && (p === "" || perms.has(p));
   const displayName = me?.membership?.display_name ?? "";
 
   // Auth pages render bare: no sidebar, no nav.
@@ -67,8 +69,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex h-14 items-center gap-2.5 border-b border-sidebar-border px-5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
-          <span className="text-[15px] font-semibold tracking-tight">EduFlow</span>
-          <span className="ml-auto text-[11px] text-muted-foreground">ШМТК</span>
+          <span className="text-base font-semibold tracking-tight">EduFlow</span>
+          <span className="ml-auto text-xs text-muted-foreground">ШМТК</span>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
           {NAV.filter((n) => can(n.perm)).map((n) => {
@@ -91,7 +93,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           })}
           {can("admin:users") && (
             <>
-              <p className="px-3 pb-1 pt-4 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <p className="px-3 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Удирдлага
               </p>
               {ADMIN_NAV.filter((n) => can(n.perm)).map((n) => {
@@ -126,7 +128,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           )}
           <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold text-secondary-foreground">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
               {displayName.slice(0, 1) || "?"}
             </span>
             <span className="min-w-0 flex-1 truncate text-sm">{displayName || "…"}</span>
@@ -153,7 +155,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.png" alt="" className="h-7 w-7 object-contain" />
-          <span className="text-[15px] font-semibold">EduFlow</span>
+          <span className="text-base font-semibold">EduFlow</span>
           <div className="ml-auto flex items-center gap-1">
             {NAV.filter((n) => can(n.perm)).map((n) => (
               <Link
