@@ -8,14 +8,24 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 interface InboxRow {
   step_id: string;
+  step_version: number;
   approval_request_id: string;
   step_order: number;
   sla_due_at: string | null;
   request_status: string;
   subject_kind: string;
+  target_type: string | null;
   task_id: string | null;
   task_code: string | null;
   title: string | null;
@@ -47,6 +57,8 @@ export default function ApprovalsPage() {
   const [rows, setRows] = useState<InboxRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState<Record<string, string>>({});
+  const [members, setMembers] = useState<{ id: string; display_name: string }[]>([]);
+  const [dist, setDist] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -67,16 +79,39 @@ export default function ApprovalsPage() {
         );
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
+    api<{ id: string; display_name: string }[]>("/tasks/assignable-members")
+      .then(setMembers)
+      .catch(() => {});
   }, [router]);
 
   async function decide(row: InboxRow, action_type: string) {
     setError(null);
     setNotice(null);
+    const needsDist = (row.target_type === "ORG_UNIT" || row.target_type === "WORKING_GROUP") && action_type !== "REJECT";
+    const picked = dist[row.step_id] ?? [];
+    if (needsDist && picked.length === 0) {
+      setError("Хариуцагч гишүүнийг дор хаяж нэгийг сонгоно уу.");
+      return;
+    }
     setBusy(row.step_id);
     try {
+      const total = row.estimated_hours && row.estimated_hours > 0 ? row.estimated_hours : picked.length;
+      const each = Math.max(0.5, Math.round((total / Math.max(1, picked.length)) * 2) / 2);
       await api(`/approvals/steps/${row.step_id}/actions`, {
         method: "POST",
-        body: { action_type, version: 1, reason: reason[row.step_id] || undefined },
+        body: {
+          action_type,
+          version: row.step_version,
+          reason: reason[row.step_id] || undefined,
+          ...(needsDist
+            ? {
+                distribution: {
+                  mode: "SELECT_MEMBERS",
+                  members: picked.map((id) => ({ membership_id: id, hours: each })),
+                },
+              }
+            : {}),
+        },
       });
       setRows((prev) => prev.filter((r) => r.step_id !== row.step_id));
       const actionLabel: Record<string, string> = {
@@ -157,6 +192,32 @@ export default function ApprovalsPage() {
                     </span>
                   )}
                 </div>
+                {(row.target_type === "ORG_UNIT" || row.target_type === "WORKING_GROUP") && (
+                  <div className="mt-3 space-y-2">
+                    <Label htmlFor={`dist-${row.step_id}`}>
+                      {row.target_type === "ORG_UNIT" ? "Тэнхим / нэгжийн хариуцагчид" : "Ажлын бүлгийн хариуцагчид"}
+                    </Label>
+                    {/* ds-allow-native-select Radix combobox, not a native <select> */}
+                    <Select
+                      value={(dist[row.step_id] ?? [])[0] ?? ""}
+                      onValueChange={(v) => setDist((prev) => ({ ...prev, [row.step_id]: v ? [v] : [] }))}
+                    >
+                      <SelectTrigger id={`dist-${row.step_id}`}>
+                        <SelectValue placeholder="Гишүүн сонгох" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {members.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>
+                            {m.display_name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      Сонгосон гишүүдэд цаг тэнцүү хуваарилагдана.
+                    </p>
+                  </div>
+                )}
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   <Input
                     aria-label="Тайлбар / шалтгаан"

@@ -44,6 +44,11 @@ interface MemberOption {
   display_name: string;
   email: string;
 }
+interface TargetOption {
+  id: string;
+  name: string;
+}
+type TargetKind = "PERSON" | "ORG_UNIT" | "WORKING_GROUP";
 
 import { BAND_LABEL, BAND_VARIANT } from "@/lib/labels";
 
@@ -58,7 +63,10 @@ export default function NewTaskPage() {
   const [dueAt, setDueAt] = useState("");
   const [hours, setHours] = useState("");
   const [priority, setPriority] = useState("MEDIUM");
+  const [kind, setKind] = useState<TargetKind>("PERSON");
   const [targetId, setTargetId] = useState("");
+  const [units, setUnits] = useState<TargetOption[]>([]);
+  const [groups, setGroups] = useState<TargetOption[]>([]);
   const [preview, setPreview] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -69,15 +77,32 @@ export default function NewTaskPage() {
       router.push("/login");
       return;
     }
-    api<MemberOption[]>("/tasks/assignable-members")
-      .then(setMembers)
-      .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
+    Promise.all([
+      api<MemberOption[]>("/tasks/assignable-members").then(setMembers),
+      api<{ units: TargetOption[]; groups: TargetOption[] }>("/tasks/assignable-targets").then((t) => {
+        setUnits(t.units);
+        setGroups(t.groups);
+      }),
+    ]).catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
   }, [router]);
+
+  function onKindChange(v: string) {
+    setKind(v as TargetKind);
+    setTargetId("");
+    setPreview(null);
+  }
+
+  const targetOptions =
+    kind === "PERSON"
+      ? members.map((m) => ({ id: m.id, name: `${m.display_name} (${m.email})` }))
+      : kind === "ORG_UNIT"
+        ? units.map((u) => ({ id: u.id, name: u.name }))
+        : groups.map((g) => ({ id: g.id, name: g.name }));
 
   async function loadPreview() {
     setError(null);
     setPreview(null);
-    if (!targetId || !hours || !dueAt) return;
+    if (kind !== "PERSON" || !targetId || !hours || !dueAt) return;
     try {
       const snap = await api<Snapshot>("/workload/preview", {
         method: "POST",
@@ -94,6 +119,12 @@ export default function NewTaskPage() {
     setError(null);
     setSubmitting(true);
     try {
+      const target =
+        kind === "PERSON"
+          ? { target_type: "PERSON", membership_id: targetId, requested_hours: Number(hours) }
+          : kind === "ORG_UNIT"
+            ? { target_type: "ORG_UNIT", org_unit_id: targetId, requested_hours: Number(hours) }
+            : { target_type: "WORKING_GROUP", working_group_id: targetId, requested_hours: Number(hours) };
       const task = await api<{ id: string; task_code: string }>("/tasks", {
         method: "POST",
         body: {
@@ -103,7 +134,7 @@ export default function NewTaskPage() {
           estimated_hours: Number(hours),
           priority,
           assignment_kind: "REQUEST",
-          targets: [{ target_type: "PERSON", membership_id: targetId, requested_hours: Number(hours) }],
+          targets: [target],
         },
       });
       setDone(task.task_code);
@@ -139,21 +170,39 @@ export default function NewTaskPage() {
                 <Label htmlFor="title">Гарчиг</Label>
                 <Input id="title" required value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="task-assignee">Хариуцагч</Label>
-                {/* ds-allow-native-select Radix combobox, not a native <select> */}
-                <Select required value={targetId} onValueChange={setTargetId}>
-                  <SelectTrigger id="task-assignee">
-                    <SelectValue placeholder="Сонгох" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {members.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {m.display_name} ({m.email})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="task-target-kind">Хэнд өгөх вэ</Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
+                  <Select value={kind} onValueChange={onKindChange}>
+                    <SelectTrigger id="task-target-kind">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="PERSON">Хүн</SelectItem>
+                      <SelectItem value="ORG_UNIT">Алба нэгж (тэнхим)</SelectItem>
+                      <SelectItem value="WORKING_GROUP">Ажлын бүлэг</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="task-assignee">
+                    {kind === "PERSON" ? "Хариуцагч" : kind === "ORG_UNIT" ? "Тэнхим / нэгж" : "Ажлын бүлэг"}
+                  </Label>
+                  {/* ds-allow-native-select Radix combobox, not a native <select> */}
+                  <Select required value={targetId} onValueChange={setTargetId}>
+                    <SelectTrigger id="task-assignee">
+                      <SelectValue placeholder="Сонгох" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {targetOptions.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-2">
@@ -194,15 +243,24 @@ export default function NewTaskPage() {
                   </Select>
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={loadPreview}
-                disabled={!targetId || !hours || !dueAt}
-                className="w-full"
-              >
-                Ачааллыг урьдчилан харах
-              </Button>
+              {kind === "PERSON" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={loadPreview}
+                  disabled={!targetId || !hours || !dueAt}
+                  className="w-full"
+                >
+                  Ачааллыг урьдчилан харах
+                </Button>
+              )}
+              {kind !== "PERSON" && (
+                <p className="text-sm text-muted-foreground">
+                  {kind === "ORG_UNIT"
+                    ? "Тэнхим / нэгжид өгсөн даалгаврыг тухайн нэгжийн эрхлэгч баталж, гишүүдэд хуваарилна."
+                    : "Ажлын бүлэгт өгсөн даалгаврыг бүлгийн дарга баталж, гишүүдэд хуваарилна."}
+                </p>
+              )}
 
               {preview && (
                 <div className={`rounded-md border p-3 ${overloaded ? "border-destructive/50 bg-destructive/5" : "bg-muted/40"}`}>

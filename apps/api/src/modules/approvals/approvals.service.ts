@@ -57,6 +57,7 @@ export class ApprovalsService {
     return this.tenantContext.runInTenant(tenantId, async (tx) => {
       const { rows } = await tx.query<Record<string, unknown>>(
         `SELECT s.id AS step_id,
+                s.version AS step_version,
                 s.approval_request_id,
                 s.step_order,
                 s.approver_strategy,
@@ -66,6 +67,7 @@ export class ApprovalsService {
                 r.status::text AS request_status,
                 r.subject_kind,
                 r.task_target_id,
+                tt.target_type::text AS target_type,
                 r.matched_rule_code,
                 r.decision_mode,
                 r.submitted_by,
@@ -319,6 +321,26 @@ export class ApprovalsService {
     }
     if (input.action_type === "COUNTER_PROPOSE" && !input.counter_proposal) {
       throw new DomainError("VALIDATION_ERROR", "COUNTER_PROPOSE үйлдэлд counter_proposal заавал шаардлагатай.");
+    }
+
+    // ORG_UNIT / WORKING_GROUP target: approve needs a distribution plan (api-spec §2.6).
+    // Without it nobody would receive the task, so the request stays pending.
+    if (input.action_type === "APPROVE" || input.action_type === "ACKNOWLEDGE_DISPATCH") {
+      const tt = await tx.query<{ target_type: string }>(
+        `SELECT tt.target_type::text AS target_type
+           FROM approval_requests r JOIN task_targets tt ON tt.tenant_id = r.tenant_id AND tt.id = r.task_target_id
+          WHERE r.tenant_id = $1 AND r.id = $2`,
+        [tenantId, step.request_id],
+      );
+      const targetType = tt.rows[0]?.target_type;
+      const dist = "distribution" in input ? input.distribution : undefined;
+      if ((targetType === "ORG_UNIT" || targetType === "WORKING_GROUP") && !(dist?.mode === "SELECT_MEMBERS" && dist.members?.length)) {
+        throw new DomainError(
+          "DISTRIBUTION_REQUIRED",
+          "Нэгж / ажлын бүлэгт өгсөн даалгаврыг батлахдаа хариуцагч гишүүдийг сонгож, цаг хуваарилна уу.",
+          { target_type: targetType },
+        );
+      }
     }
 
     // 4. Optimistic version check on the step (409 VERSION_CONFLICT if stale)
@@ -810,7 +832,9 @@ export class ApprovalsService {
       "SELECT status::text AS status FROM task_assignees WHERE tenant_id = $1 AND task_target_id = $2",
       [tenantId, taskTargetId],
     );
-    const newTargetStatus = worstStatus(targetStatuses.rows.map((r) => r.status));
+    const newTargetStatus = targetStatuses.rows.length
+      ? worstStatus(targetStatuses.rows.map((r) => r.status))
+      : decidedStatus;
     await tx.query(
       `UPDATE task_targets SET status = $2::task_status, version = version + 1
         WHERE tenant_id = $1 AND id = $3`,

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
 import { api, getAccessToken } from "@/lib/api";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -25,56 +26,54 @@ interface AdminUser {
   last_login_at: string | null;
 }
 
-interface AuditRow {
+interface OrgTask {
   id: string;
-  action: string;
-  entity_type: string;
-  actor_role: string | null;
-  reason: string | null;
-  created_at: string;
+  task_code: string | null;
+  title: string;
+  status: string;
+  due_at: string | null;
+  requester_membership_id: string | null;
 }
 
-interface HeatmapCell {
-  membership_id: string;
-  display_name: string;
-  period_start: string;
-  active_pct: string | null;
-  band: string;
-}
+// Admin home: org-wide stats and the org's task list. Regular employees
+// never see this; DashboardPage switches on admin:users.
+const ORG_STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Ноорог",
+  PENDING_APPROVAL: "Батлалд хүлээж байна",
+  APPROVED: "Зөвшөөрөгдсөн",
+  IN_PROGRESS: "Хийгдэж байна",
+  BLOCKED: "Хаагдсан",
+  IN_REVIEW: "Шалгагдаж байна",
+  CHANGES_REQUESTED: "Өөрчлөлт хүсэгдсэн",
+  COMPLETED: "Дууссан",
+  CANCELLED: "Цуцлагдсан",
+};
 
-// Admin home: org-wide stats, workload heatmap, recent audit log. Regular
-// employees never see this; DashboardPage switches on admin:users.
 function AdminDashboard() {
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [audit, setAudit] = useState<AuditRow[]>([]);
-  const [heat, setHeat] = useState<HeatmapCell[]>([]);
+  const [tasks, setTasks] = useState<OrgTask[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
       api<AdminUser[]>("/admin/users"),
-      api<AuditRow[]>("/admin/audit-logs"),
-      api<HeatmapCell[]>("/workload/heatmap?weeks=4"),
+      api<OrgTask[]>("/tasks?scope=org"),
     ])
-      .then(([u, a, h]) => {
+      .then(([u, t]) => {
         setUsers(u);
-        setAudit(a);
-        setHeat(h);
+        setTasks(t);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Ачааллахад алдаа гарлаа"));
   }, []);
 
   const activeUsers = users.filter((u) => u.status === "ACTIVE").length;
   const pendingInvites = users.filter((u) => u.status === "INVITED").length;
-  // latest week band counts
-  const latestWeek = heat[0]?.period_start ?? null;
-  const weekRows = heat.filter((h) => h.period_start === latestWeek);
-  const overloaded = weekRows.filter((h) => h.band === "OVERLOADED" || h.band === "NO_CAPACITY").length;
+  const openTasks = tasks.filter((t) => !["COMPLETED", "CANCELLED"].includes(t.status)).length;
 
   const stats = [
     { label: "Идэвхтэй хэрэглэгч", value: activeUsers },
     { label: "Урилга хүлээж байгаа", value: pendingInvites },
-    { label: "Хэт ачаалалтай (энэ долоо хоног)", value: overloaded },
+    { label: "Нээлттэй даалгавар", value: openTasks },
   ];
 
   return (
@@ -91,57 +90,37 @@ function AdminDashboard() {
         ))}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle className="text-base">Сүүлчийн үйлдэл (аудит)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {audit.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Аудитын бичилт алга байна.</p>
-            ) : (
-              <ul className="space-y-2">
-                {audit.slice(0, 8).map((a) => (
-                  <li key={a.id} className="flex items-start justify-between gap-3 rounded-md border px-3 py-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{a.action}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {a.entity_type}
-                        {a.reason ? ` · ${a.reason}` : ""}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {new Date(a.created_at).toLocaleString("mn-MN", { dateStyle: "short", timeStyle: "short" })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card className="min-w-0">
-          <CardHeader>
-            <CardTitle className="text-base">Ачааллын хүснэгт (4 долоо хоног)</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {weekRows.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Ачааллын өгөгдөл алга байна.</p>
-            ) : (
-              <ul className="space-y-1.5">
-                {weekRows.slice(0, 10).map((h) => (
-                  <li key={h.membership_id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-1.5">
-                    <span className="truncate text-sm">{h.display_name}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {h.active_pct != null ? `${Number(h.active_pct).toFixed(0)}%` : h.band}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+      <Card className="min-w-0">
+        <CardHeader>
+          <CardTitle className="text-base">Бүх даалгавар</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {tasks.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Даалгавар алга байна.</p>
+          ) : (
+            <ul className="space-y-2">
+              {tasks.slice(0, 20).map((t) => (
+                <li key={t.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {t.task_code ?? t.id.slice(0, 8)} · {t.title}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {t.due_at
+                        ? `Дуусах: ${new Date(t.due_at).toLocaleDateString("mn-MN")}`
+                        : "Хугацаагүй"}
+                      {t.requester_membership_id ? "" : ""}
+                    </p>
+                  </div>
+                  <Badge variant={ORG_STATUS_LABEL[t.status] ? "secondary" : "outline"}>
+                    {ORG_STATUS_LABEL[t.status] ?? t.status}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
@@ -159,17 +138,20 @@ function EmployeeHome() {
   }, []);
 
   const STATUS_LABEL: Record<string, string> = {
-    APPROVED: "Зөвшөөрөгдсөн", IN_PROGRESS: "Хийгдэж байна", BLOCKED: "Хаагдсан",
-    IN_REVIEW: "Шалгагдаж байна", CHANGES_REQUESTED: "Өөрчлөлт хүсэгдсэн", COMPLETED: "Дууссан",
+    DRAFT: "Ноорог", PENDING_APPROVAL: "Батлалд хүлээж байна", APPROVED: "Зөвшөөрөгдсөн",
+    REJECTED: "Татгалзсан", CANCELLED: "Цуцлагдсан", IN_PROGRESS: "Хийгдэж байна",
+    BLOCKED: "Хаагдсан", IN_REVIEW: "Шалгагдаж байна",
+    CHANGES_REQUESTED: "Өөрчлөлт хүсэгдсэн", COMPLETED: "Дууссан",
   };
 
-  // Timeline window: from start of this week to the furthest due date (min 4 weeks).
+  // Timeline window: from two weeks before this week to the furthest due date
+  // (min 6 weeks), so past overdue work and next month plan both show.
   const now = new Date();
   const weekStart = new Date(now);
-  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // Monday
+  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7) - 14); // Monday, 2 weeks back
   weekStart.setHours(0, 0, 0, 0);
   const maxDue = tasks.reduce((m, t) => Math.max(m, new Date(t.due_at).getTime()), 0);
-  const end = Math.max(weekStart.getTime() + 28 * 86400000, maxDue + 3 * 86400000);
+  const end = Math.max(weekStart.getTime() + 42 * 86400000, maxDue + 3 * 86400000);
   const totalDays = Math.max(1, Math.round((end - weekStart.getTime()) / 86400000));
 
   return (
@@ -200,9 +182,9 @@ function EmployeeHome() {
             {tasks.map((t) => {
               const due = new Date(t.due_at);
               const start = new Date(Math.max(weekStart.getTime(), due.getTime() - 7 * 86400000));
+              const overdue = due.getTime() < now.getTime() && t.status !== "COMPLETED";
               const offsetPct = ((start.getTime() - weekStart.getTime()) / 86400000 / totalDays) * 100;
               const widthPct = Math.max(3, ((due.getTime() - start.getTime()) / 86400000 / totalDays) * 100);
-              const overdue = due.getTime() < now.getTime() && t.status !== "COMPLETED";
               return (
                 <div key={t.id} className="flex items-center gap-2">
                   <span className="w-28 shrink-0 truncate text-sm sm:w-40" title={t.title}>{t.title}</span>

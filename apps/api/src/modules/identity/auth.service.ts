@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from "pg";
 import { DomainError } from "@eduflow/shared";
 import { signJwt, JwtPayload } from "./jwt.js";
 import { PG_POOL } from "../../common/pg-pool.token.js";
+import { PermissionsService } from "./permissions.service.js";
 
 // Argon2id parameters (OWASP 2024 minimum: m=19456 KiB, t=2, p=1)
 const ARGON2_OPTS = { algorithm: Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 } as const;
@@ -21,7 +22,10 @@ export interface LoginResult {
 
 @Injectable()
 export class AuthService {
-  constructor(@Inject(PG_POOL) private readonly pool: Pool) {}
+  constructor(
+    @Inject(PG_POOL) private readonly pool: Pool,
+    @Inject(PermissionsService) private readonly permissions: PermissionsService,
+  ) {}
 
   async login(email: string, password: string): Promise<LoginResult> {
     const client = await this.pool.connect();
@@ -274,31 +278,8 @@ export class AuthService {
         [payload.membershipId, payload.tenantId],
       );
       await client.query("COMMIT");
-      const perms = await this.permissionsFor(payload);
+      const perms = await this.permissions.getPermissions(payload.tenantId, payload.membershipId);
       return { user: userRes.rows[0] ?? null, membership: mRes.rows[0] ?? null, permissions: perms };
-    } catch (e) {
-      await client.query("ROLLBACK").catch(() => {});
-      throw e;
-    } finally {
-      client.release();
-    }
-  }
-
-  private async permissionsFor(payload: JwtPayload): Promise<string[]> {
-    // avoid circular dependency on PermissionsService: direct cached-free query
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query("SELECT set_config('app.current_tenant_id', $1, false)", [payload.tenantId]);
-      const { rows } = await client.query<{ permission_key: string }>(
-        `SELECT DISTINCT rp.permission_key
-           FROM membership_roles mr
-           JOIN role_permissions rp ON rp.role_id = mr.role_id
-          WHERE mr.tenant_id = $1 AND mr.membership_id = $2`,
-        [payload.tenantId, payload.membershipId],
-      );
-      await client.query("COMMIT");
-      return rows.map((r) => r.permission_key);
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
       throw e;

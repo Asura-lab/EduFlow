@@ -84,14 +84,19 @@ export class TasksService {
           target_type: string;
           target_membership_id: string | null;
           target_org_unit_id: string | null;
+          target_working_group_id: string | null;
           head_membership_id: string | null;
+          chair_id: string | null;
         }>(
           `SELECT tt.id, tt.target_type::text AS target_type, tt.target_membership_id, tt.target_org_unit_id,
+                  tt.target_working_group_id,
                   (SELECT pa.membership_id FROM position_assignments pa
                      JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
                     WHERE p.tenant_id = tt.tenant_id AND p.org_unit_id = tt.target_org_unit_id
                       AND p.is_managerial = true AND pa.effective_to IS NULL
-                    ORDER BY pa.is_primary DESC LIMIT 1) AS head_membership_id
+                    ORDER BY pa.is_primary DESC LIMIT 1) AS head_membership_id,
+                  (SELECT wg.chair_id FROM working_groups wg
+                    WHERE wg.tenant_id = tt.tenant_id AND wg.id = tt.target_working_group_id) AS chair_id
              FROM task_targets tt WHERE tt.tenant_id = $1 AND tt.task_id = $2`,
           [tenantId, task.id],
         )).rows;
@@ -103,9 +108,12 @@ export class TasksService {
 
         for (const tt of targets) {
           const isUnit = tt.target_type === "ORG_UNIT" && tt.head_membership_id;
+          const isGroup = tt.target_type === "WORKING_GROUP" && tt.chair_id;
           const manager = isUnit
             ? tt.head_membership_id!
-            : await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+            : isGroup
+              ? tt.chair_id!
+              : await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
           // Snapshot at submit: target member's current workload (api-spec §2.5 submit).
           const snapshot = tt.target_membership_id
             ? await this.workloadCalculator.computeSnapshot(tenantId, tt.target_membership_id, c, null)
@@ -120,7 +128,7 @@ export class TasksService {
               tenantId,
               tt.id,
               policyVersion,
-              isUnit ? "UNIT_HEAD_TARGET" : "DIRECT_MANAGER_DEFAULT",
+              isUnit ? "UNIT_HEAD_TARGET" : isGroup ? "GROUP_CHAIR_TARGET" : "DIRECT_MANAGER_DEFAULT",
               requesterMembershipId,
               JSON.stringify(snapshot ?? {}),
             ],
@@ -133,7 +141,7 @@ export class TasksService {
             [
               tenantId,
               requestId,
-              isUnit ? "UNIT_HEAD" : "DIRECT_MANAGER",
+              isUnit ? "UNIT_HEAD" : isGroup ? "GROUP_CHAIR" : "DIRECT_MANAGER",
               manager,
               JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"]),
             ],
@@ -168,21 +176,34 @@ export class TasksService {
         throw new DomainError("INVALID_STATE_TRANSITION", "Зөвхөн ноорог даалгавар илгээнэ.", { status: task.status });
       }
 
-      const manager = await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
       const policyVersion = (await c.query(
         "SELECT active_version_id FROM approval_policies WHERE tenant_id = $1 AND is_default = true LIMIT 1",
         [tenantId],
       )).rows[0]?.active_version_id;
       if (!policyVersion) throw new DomainError("DATA_INCOMPLETE", "Идэвхтэй батлах журам байхгүй.");
 
-      const targetRes = await c.query<{ target_membership_id: string | null }>(
-        "SELECT target_membership_id FROM task_targets WHERE tenant_id = $1 AND task_id = $2 LIMIT 1",
+      const targets = (await c.query<{
+        id: string;
+        target_type: string;
+        target_membership_id: string | null;
+        target_org_unit_id: string | null;
+        target_working_group_id: string | null;
+        head_membership_id: string | null;
+        chair_id: string | null;
+      }>(
+        `SELECT tt.id, tt.target_type::text AS target_type, tt.target_membership_id, tt.target_org_unit_id,
+                tt.target_working_group_id,
+                (SELECT pa.membership_id FROM position_assignments pa
+                   JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+                  WHERE p.tenant_id = tt.tenant_id AND p.org_unit_id = tt.target_org_unit_id
+                    AND p.is_managerial = true AND pa.effective_to IS NULL
+                  ORDER BY pa.is_primary DESC LIMIT 1) AS head_membership_id,
+                (SELECT wg.chair_id FROM working_groups wg
+                  WHERE wg.tenant_id = tt.tenant_id AND wg.id = tt.target_working_group_id) AS chair_id
+           FROM task_targets tt WHERE tt.tenant_id = $1 AND tt.task_id = $2`,
         [tenantId, taskId],
-      );
-      const targetMembershipId = targetRes.rows[0]?.target_membership_id;
-      const snapshot = targetMembershipId
-        ? await this.workloadCalculator.computeSnapshot(tenantId, targetMembershipId, c, null)
-        : null;
+      )).rows;
+      if (targets.length === 0) throw new DomainError("DATA_INCOMPLETE", "Даалгаврын зорилт байхгүй.");
 
       await c.query(
         "UPDATE tasks SET status = 'PENDING_APPROVAL', version = version + 1 WHERE tenant_id = $1 AND id = $2",
@@ -192,21 +213,50 @@ export class TasksService {
         "UPDATE task_targets SET status = 'PENDING_APPROVAL', version = version + 1 WHERE tenant_id = $1 AND task_id = $2",
         [tenantId, taskId],
       );
-      const req = await c.query(
-        `INSERT INTO approval_requests
-           (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
-            status, submitted_by, workload_snapshot_on_submit)
-         SELECT gen_random_uuid(), tt.tenant_id, tt.id, 'TASK', $2, 'DIRECT_MANAGER_DEFAULT', 'REQUIRE_APPROVAL', 'PENDING', $3, $4::jsonb
-           FROM task_targets tt WHERE tt.task_id = $1 LIMIT 1 RETURNING id`,
-        [taskId, policyVersion, requesterMembershipId, JSON.stringify(snapshot ?? {})],
-      );
-      const requestId = req.rows[0].id;
-      await c.query(
-        `INSERT INTO approval_steps
-           (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
-         VALUES (gen_random_uuid(), $1, $2, 1, 'DIRECT_MANAGER', $3, $4::jsonb, 'PENDING')`,
-        [tenantId, requestId, manager, JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"])],
-      );
+
+      // Same per-target routing as create(): ORG_UNIT -> unit head, WORKING_GROUP -> chair,
+      // PERSON -> requester's direct manager.
+      let requestId = "";
+      for (const tt of targets) {
+        const isUnit = tt.target_type === "ORG_UNIT" && tt.head_membership_id;
+        const isGroup = tt.target_type === "WORKING_GROUP" && tt.chair_id;
+        const manager = isUnit
+          ? tt.head_membership_id!
+          : isGroup
+            ? tt.chair_id!
+            : await this.resolveRequesterManager(c, tenantId, requesterMembershipId);
+        const snapshot = tt.target_membership_id
+          ? await this.workloadCalculator.computeSnapshot(tenantId, tt.target_membership_id, c, null)
+          : null;
+        const req = await c.query<{ id: string }>(
+          `INSERT INTO approval_requests
+             (id, tenant_id, task_target_id, subject_kind, policy_version_id, matched_rule_code, decision_mode,
+              status, submitted_by, workload_snapshot_on_submit)
+           VALUES (gen_random_uuid(), $1, $2, 'TASK', $3, $4, 'REQUIRE_APPROVAL', 'PENDING', $5, $6::jsonb)
+           RETURNING id`,
+          [
+            tenantId,
+            tt.id,
+            policyVersion,
+            isUnit ? "UNIT_HEAD_TARGET" : isGroup ? "GROUP_CHAIR_TARGET" : "DIRECT_MANAGER_DEFAULT",
+            requesterMembershipId,
+            JSON.stringify(snapshot ?? {}),
+          ],
+        );
+        requestId = req.rows[0]?.id ?? "";
+        await c.query(
+          `INSERT INTO approval_steps
+             (id, tenant_id, approval_request_id, step_order, approver_strategy, approver_membership_id, allowed_actions, status)
+           VALUES (gen_random_uuid(), $1, $2, 1, $3, $4, $5::jsonb, 'PENDING')`,
+          [
+            tenantId,
+            requestId,
+            isUnit ? "UNIT_HEAD" : isGroup ? "GROUP_CHAIR" : "DIRECT_MANAGER",
+            manager,
+            JSON.stringify(["APPROVE", "REJECT", "DELEGATE", "COUNTER_PROPOSE"]),
+          ],
+        );
+      }
       await this.audit.recordFromContext(c, {
         tenantId,
         action: "task.submitted",
@@ -311,6 +361,22 @@ export class TasksService {
           ORDER BY tm.display_name`,
       );
       return rows;
+    });
+  }
+
+  async assignableTargets(tenantId: string) {
+    return this.tenantContext.runInTenant(tenantId, async (c) => {
+      const units = await c.query(
+        `SELECT id, name FROM org_units
+          WHERE is_active = true AND archived_at IS NULL
+          ORDER BY sort_order, name`,
+      );
+      const groups = await c.query(
+        `SELECT id, name FROM working_groups
+          WHERE archived_at IS NULL
+          ORDER BY start_date DESC, name`,
+      );
+      return { units: units.rows, groups: groups.rows };
     });
   }
 

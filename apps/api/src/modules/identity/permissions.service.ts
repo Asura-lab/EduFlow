@@ -28,8 +28,22 @@ export class PermissionsService {
           WHERE mr.tenant_id = $1 AND mr.membership_id = $2`,
         [tenantId, membershipId],
       );
+      // Unit head = holder of an active managerial position (e.g. "Тэнхимийн эрхлэгч").
+      // Departments have no MANAGER role; the head position itself is what may approve.
+      const head = await client.query(
+        `SELECT 1 FROM position_assignments pa
+           JOIN positions p ON p.id = pa.position_id AND p.tenant_id = pa.tenant_id
+          WHERE pa.tenant_id = $1 AND pa.membership_id = $2
+            AND pa.effective_to IS NULL AND p.is_managerial = true LIMIT 1`,
+        [tenantId, membershipId],
+      );
       await client.query("COMMIT");
       const perms = rows.map((r) => r.permission_key);
+      if (head.rows.length > 0) {
+        for (const p of ["approval:read_inbox", "approval:decide"]) {
+          if (!perms.includes(p)) perms.push(p);
+        }
+      }
       this.cache.set(key, { perms, expiresAt: Date.now() + PermissionsService.TTL_MS });
       return perms;
     } catch (e) {

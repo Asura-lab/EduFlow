@@ -55,6 +55,14 @@ export class TasksController {
     return this.tasks.assignableMembers(req.user.tenantId);
   }
 
+  // Targets for the task form: active org units and working groups (directory
+  // data any task creator may see; no org:read permission needed).
+  @Get("assignable-targets")
+  @RequirePermissions("task:create")
+  assignableTargets(@Req() req: AuthenticatedRequest) {
+    return this.tasks.assignableTargets(req.user.tenantId);
+  }
+
   @Get(":id")
   @RequirePermissions("task:create", "task:update_progress", "task:close", "workload:read_self")
   getById(@Req() req: AuthenticatedRequest, @Param("id") id: string) {
